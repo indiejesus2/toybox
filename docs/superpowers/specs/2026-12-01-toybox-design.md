@@ -23,7 +23,7 @@ A small private rollout: families the owner knows personally, to test the idea b
 ## Non-goals (for the first version)
 
 - Wishlists or "what the child wants" lists.
-- Purchasing, price tracking, or store links/integrations.
+- Purchasing, price tracking, or store integrations (including auto-filling name/photo from a pasted link — a later enhancement; Amazon generally blocks this and its product API requires an affiliate account).
 - SMS or phone-based sign-in/notifications (phone is stored only).
 - Barcode/ISBN scanning, product lookup.
 - Native App Store / Play Store apps (v1 is an installable mobile web app).
@@ -54,7 +54,7 @@ A small private rollout: families the owner knows personally, to test the idea b
 
 **Child visibility** — per membership. Default: **all children**, including children added later. A guardian can switch a member to **selected children**, in which case only those are visible and newly added children are not. Guardians always see all children. Invites created by an inviter for a member see all children unless the guardian narrows them on approval or later.
 
-**Item** — belongs to one child. Name (required), optional photo, optional note (e.g. "books 1–3 of this series"), optional category (Toy / Book / Game / Other). Status:
+**Item** — belongs to one child. Name (required), optional photo, optional product link (any http/https URL, e.g. Amazon or Target; shown as a tappable link opening in a new tab), optional note (e.g. "books 1–3 of this series"), optional category (Toy / Book / Game / Other). Status:
 
 - `HAS` — the child owns it. Guardians add these directly.
 - `PLANNED` — someone intends to give it. Records the planner (user) and creation time.
@@ -79,7 +79,7 @@ A signed-in user creates a family (name, e.g. "The Garcia Family") and becomes i
 5. Invites expire after 14 days and can be revoked by a guardian before acceptance. *(Builder's call: expiry length.)*
 
 ### Plan a gift
-A member picks a child and adds a planned gift. Before saving, the app checks the child's Has and Planned items for a close name match and warns ("Uncle Ben is already planning *Wooden Train Set*") with the option to save anyway.
+A member picks a child and adds a planned gift. Before saving, the app checks the child's Has and Planned items for a close name match **or the same product link** (compared after normalizing: lowercase host, tracking/query parameters stripped; for Amazon, matched on the product ID) and warns ("Uncle Ben is already planning *Wooden Train Set*") with the option to save anyway.
 
 *(Agreed with owner)*: the check also looks at siblings' items, since games and books are often shared. A match on a sibling the member **can** see names the child ("Maya already has this"). A match on a child the member **cannot** see gives a vague warning ("Someone in this family already has something similar") without revealing the child or item details.
 
