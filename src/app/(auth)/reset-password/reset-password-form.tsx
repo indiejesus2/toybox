@@ -6,10 +6,23 @@ import { useState, type FormEvent } from "react";
 import { AuthCard, Field, FormMessage, SubmitButton } from "@/components/auth-ui";
 import { authClient } from "@/lib/auth-client";
 
-export function ResetPasswordForm() {
-  const router = useRouter();
+/** Reads ?token= / ?error= from the URL, so it renders inside the page's Suspense boundary. */
+export function ResetPasswordFromUrl() {
   const params = useSearchParams();
-  const token = params.get("token");
+  return <ResetPasswordForm token={params.get("token")} failed={Boolean(params.get("error"))} />;
+}
+
+/** `disabled` renders the static shell shown until the URL has been read on the client. */
+export function ResetPasswordForm({
+  token,
+  failed = false,
+  disabled = false,
+}: {
+  token: string | null;
+  failed?: boolean;
+  disabled?: boolean;
+}) {
+  const router = useRouter();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -28,7 +41,7 @@ export function ResetPasswordForm() {
     router.push("/sign-in");
   }
 
-  if (!token || params.get("error")) {
+  if (!disabled && (!token || failed)) {
     return (
       <AuthCard title="Reset password">
         <p>This reset link is invalid or has expired.</p>
@@ -39,10 +52,12 @@ export function ResetPasswordForm() {
 
   return (
     <AuthCard title="Choose a new password">
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} required />
-        <FormMessage>{error}</FormMessage>
-        <SubmitButton pending={pending}>{pending ? "Saving…" : "Reset password"}</SubmitButton>
+      <form onSubmit={onSubmit}>
+        <fieldset disabled={disabled} className="flex flex-col gap-4">
+          <Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+          <FormMessage>{error}</FormMessage>
+          <SubmitButton pending={pending}>{pending ? "Saving…" : "Reset password"}</SubmitButton>
+        </fieldset>
       </form>
     </AuthCard>
   );

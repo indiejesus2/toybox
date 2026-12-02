@@ -7,9 +7,14 @@ import { AuthCard, Field, FormMessage, SubmitButton } from "@/components/auth-ui
 import { authClient } from "@/lib/auth-client";
 import { safeNextPath } from "@/lib/safe-next-path";
 
-export function SignInForm() {
+/** Reads ?next= from the URL, so it renders inside the page's Suspense boundary. */
+export function SignInFromUrl() {
+  return <SignInForm nextParam={useSearchParams().get("next")} />;
+}
+
+/** `disabled` renders the static shell shown until the URL has been read on the client. */
+export function SignInForm({ nextParam, disabled = false }: { nextParam: string | null; disabled?: boolean }) {
   const router = useRouter();
-  const nextParam = useSearchParams().get("next");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -40,11 +45,13 @@ export function SignInForm() {
 
   return (
     <AuthCard title="Sign in">
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <Field label="Email" name="email" type="email" autoComplete="email" required />
-        <Field label="Password" name="password" type="password" autoComplete="current-password" required />
-        <FormMessage>{error}</FormMessage>
-        <SubmitButton pending={pending}>{pending ? "Signing in…" : "Sign in"}</SubmitButton>
+      <form onSubmit={onSubmit}>
+        <fieldset disabled={disabled} className="flex flex-col gap-4">
+          <Field label="Email" name="email" type="email" autoComplete="email" required />
+          <Field label="Password" name="password" type="password" autoComplete="current-password" required />
+          <FormMessage>{error}</FormMessage>
+          <SubmitButton pending={pending}>{pending ? "Signing in…" : "Sign in"}</SubmitButton>
+        </fieldset>
       </form>
       <p className="text-sm">
         <Link className="inline-block min-h-11 py-3 underline" href="/forgot-password">Forgot password?</Link>

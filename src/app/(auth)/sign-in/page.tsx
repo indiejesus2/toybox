@@ -1,11 +1,12 @@
 import { Suspense } from "react";
-import { SignInForm } from "./sign-in-form";
+import { SignInForm, SignInFromUrl } from "./sign-in-form";
 
 export default function SignInPage() {
-  // useSearchParams in the form needs a Suspense boundary under cacheComponents.
+  // useSearchParams needs a Suspense boundary under cacheComponents; the fallback keeps the
+  // static shell from being blank (disabled, so nothing is submitted before hydration).
   return (
-    <Suspense>
-      <SignInForm />
+    <Suspense fallback={<SignInForm nextParam={null} disabled />}>
+      <SignInFromUrl />
     </Suspense>
   );
 }
