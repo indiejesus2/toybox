@@ -26,7 +26,7 @@ export default function ForgotPasswordPage() {
       {sent ? (
         <p>If that email has an account, a reset link is on its way.</p>
       ) : (
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
           <Field label="Email" name="email" type="email" autoComplete="email" required />
           <FormMessage>{error}</FormMessage>
           <SubmitButton pending={pending}>{pending ? "Sending…" : "Send reset link"}</SubmitButton>

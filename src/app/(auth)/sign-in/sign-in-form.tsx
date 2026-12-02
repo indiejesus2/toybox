@@ -49,7 +49,7 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
 
   return (
     <AuthCard title="Sign in">
-      <form onSubmit={onSubmit}>
+      <form method="post" onSubmit={onSubmit}>
         <fieldset disabled={disabled} className="flex flex-col gap-4">
           <Field label="Email" name="email" type="email" autoComplete="email" required />
           <Field label="Password" name="password" type="password" autoComplete="current-password" required />

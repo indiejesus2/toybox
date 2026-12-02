@@ -44,7 +44,7 @@ export function SignUpForm({ nextParam, disabled = false }: { nextParam: string 
 
   return (
     <AuthCard title="Create your account">
-      <form onSubmit={onSubmit}>
+      <form method="post" onSubmit={onSubmit}>
         <fieldset disabled={disabled} className="flex flex-col gap-4">
         <Field label="Name" name="name" autoComplete="name" maxLength={100} required />
         <Field label="Email" name="email" type="email" autoComplete="email" required />

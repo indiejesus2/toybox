@@ -52,7 +52,7 @@ export function ResetPasswordForm({
 
   return (
     <AuthCard title="Choose a new password">
-      <form onSubmit={onSubmit}>
+      <form method="post" onSubmit={onSubmit}>
         <fieldset disabled={disabled} className="flex flex-col gap-4">
           <Field label="New password" name="password" type="password" autoComplete="new-password" minLength={8} required />
           <FormMessage>{error}</FormMessage>

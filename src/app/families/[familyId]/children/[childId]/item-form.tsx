@@ -70,7 +70,7 @@ export function ItemForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
       {duplicates && (
         <div role="alert" className="flex flex-col gap-3 rounded-xl border-2 border-amber-400 bg-amber-100 p-4 text-amber-950">
           <p className="text-lg font-semibold">This might be a duplicate</p>

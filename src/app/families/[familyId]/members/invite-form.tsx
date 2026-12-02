@@ -80,7 +80,7 @@ export function InviteForm({
 
   return (
     <div className="flex flex-col gap-4">
-      <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-4">
+      <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
         <Field
           label="Email"
           name="email"

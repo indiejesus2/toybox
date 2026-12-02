@@ -97,7 +97,7 @@ export function ActionForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} className={className}>
+    <form ref={formRef} method="post" onSubmit={onSubmit} className={className}>
       {children}
       <button type="submit" disabled={pending} aria-label={ariaLabel} className={buttonClass(variant)}>
         {pending ? (pendingLabel ?? submitLabel) : submitLabel}
