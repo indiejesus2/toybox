@@ -15,6 +15,17 @@ export function cleanText(value: unknown, field: string, opts: { min: number; ma
   return text;
 }
 
+// Control characters (including CR/LF) and Unicode line/paragraph separators.
+const CONTROL_CHARACTERS = /[\p{Cc}\u2028\u2029]+/gu;
+
+/**
+ * Like cleanText, for names that end up in email subjects and headers: each run of control
+ * characters becomes one space, so "Mom\r\nBcc: x" can't start a new header line.
+ */
+export function cleanName(value: unknown, field: string, opts: { min: number; max: number }): string {
+  return cleanText(typeof value === "string" ? value.replace(CONTROL_CHARACTERS, " ") : value, field, opts);
+}
+
 export function cleanOptionalText(value: unknown, field: string, max: number): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") {

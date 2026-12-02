@@ -7,6 +7,13 @@ describe("cleanProfile", () => {
     expect(cleanProfile({ name: "  Jo ", phone: " 555 " })).toEqual({ name: "Jo", phone: "555" });
   });
 
+  it("replaces line breaks and other control characters in the name", () => {
+    expect(cleanProfile({ name: "Mom\r\nBcc: x" })).toEqual({ name: "Mom Bcc: x" });
+    const lineSeparator = String.fromCharCode(0x2028);
+    expect(cleanProfile({ name: `Jo\u0007${lineSeparator}Ann\t` })).toEqual({ name: "Jo Ann" });
+    expect(() => cleanProfile({ name: "\r\n" })).toThrow(ValidationError);
+  });
+
   it("turns a blank phone into null", () => {
     expect(cleanProfile({ name: "Jo", phone: "   " })).toEqual({ name: "Jo", phone: null });
   });

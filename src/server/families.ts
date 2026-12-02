@@ -1,6 +1,6 @@
 import type { Actor, Role } from "@/domain/permissions";
 import { canManageChildren, canViewChild } from "@/domain/permissions";
-import { cleanText, ValidationError } from "@/domain/validation";
+import { cleanName, cleanText, ValidationError } from "@/domain/validation";
 import { prisma } from "@/server/db";
 import { ForbiddenError, NotFoundError } from "@/server/errors";
 
@@ -20,7 +20,7 @@ export async function getActor(userId: string, familyId: string): Promise<Actor>
 }
 
 export async function createFamily(userId: string, input: { name: unknown }): Promise<{ id: string }> {
-  const name = cleanText(input.name, "Family name", { min: 1, max: 100 });
+  const name = cleanName(input.name, "Family name", { min: 1, max: 100 });
   return prisma.family.create({
     data: { name, memberships: { create: { userId, role: "GUARDIAN", childAccess: "ALL" } } },
     select: { id: true },

@@ -24,6 +24,13 @@ describe("families", () => {
     expect((await listFamiliesForUser(user.id))[0]).toMatchObject({ id, name: "Smiths" });
   });
 
+  it("family name loses line breaks and other control characters", async () => {
+    const user = await createTestUser();
+    await createFamily(user.id, { name: "Smiths\r\nBcc: x@example.com\u0000" });
+    expect((await listFamiliesForUser(user.id))[0].name).toBe("Smiths Bcc: x@example.com");
+    await expect(createFamily(user.id, { name: "\r\n\t" })).rejects.toThrow(ValidationError);
+  });
+
   it("non-member gets not found", async () => {
     const guardian = await createTestUser();
     const stranger = await createTestUser();
