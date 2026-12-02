@@ -11,6 +11,9 @@ describe("safeNextPath", () => {
 
   it.each([
     "//evil.com",
+    "/..//evil.com",
+    "/.//evil.com",
+    "/a/..//evil.com",
     "/\\evil.com",
     "/\t/evil.com",
     "https://evil.com",

@@ -6,7 +6,9 @@ export function safeNextPath(value: string | null, origin: string): string {
   try {
     const url = new URL(value, origin);
     if (url.origin !== origin) return FALLBACK;
-    return url.pathname + url.search;
+    const path = url.pathname + url.search;
+    // Dot-segment normalization can yield a protocol-relative path such as //evil.com.
+    return path.startsWith("//") ? FALLBACK : path;
   } catch {
     return FALLBACK;
   }
