@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { orNotFound } from "@/server/action-errors";
-import { acceptInvite, getInviteByToken, inviteRefusal } from "@/server/invites";
+import { SignOutButton } from "@/components/sign-out-button";
+import { getInviteByToken, getInviteViewerStatus, inviteRefusal } from "@/server/invites";
 import { getCurrentUser } from "@/server/session";
 import { AcceptButton } from "./accept-button";
 
@@ -29,12 +30,10 @@ async function Invite({ params }: { params: Promise<{ token: string }> }) {
   );
 
   const user = await getCurrentUser();
+  const viewer = user ? await orNotFound(() => getInviteViewerStatus(user.id, token)) : null;
 
-  // Whoever accepted it and is still a member goes straight to the family (accepting again is a no-op).
-  if (invite.state === "used" && user) {
-    const result = await acceptInvite(user.id, token);
-    if (result.ok) redirect(`/families/${result.familyId}`);
-  }
+  // Someone already in the family (e.g. whoever accepted it) goes straight there.
+  if (viewer?.member && invite.state === "used") redirect(`/families/${viewer.familyId}`);
 
   if (invite.state !== "open") {
     return (
@@ -48,7 +47,18 @@ async function Invite({ params }: { params: Promise<{ token: string }> }) {
     );
   }
 
-  if (user) {
+  if (viewer && !viewer.emailMatches) {
+    // Signing in with the invited email is the way forward, so sign-in comes back here.
+    return (
+      <>
+        {heading}
+        <p role="alert">{inviteRefusal("open", invite.invitedByName, invite.maskedEmail)}</p>
+        <SignOutButton next={`/invite/${token}`} />
+      </>
+    );
+  }
+
+  if (viewer) {
     return (
       <>
         {heading}

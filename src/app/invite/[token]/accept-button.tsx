@@ -7,15 +7,14 @@ import { SignOutButton } from "@/components/sign-out-button";
 import { acceptInviteAction } from "./actions";
 
 export function AcceptButton({ token, familyName }: { token: string; familyName: string }) {
-  const [message, setMessage] = useState("");
+  const [refusal, setRefusal] = useState<{ message: string; wrongEmail: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
 
   function onClick() {
-    setMessage("");
+    setRefusal(null);
     startTransition(async () => {
       // On success the action redirects, so only a refusal comes back here.
-      const result = await acceptInviteAction(token);
-      setMessage(result.message);
+      setRefusal(await acceptInviteAction(token));
     });
   }
 
@@ -24,8 +23,8 @@ export function AcceptButton({ token, familyName }: { token: string; familyName:
       <button type="button" disabled={pending} onClick={onClick} className={`${buttonClass()} w-full`}>
         {pending ? "Joining…" : `Join ${familyName}`}
       </button>
-      <FormMessage>{message}</FormMessage>
-      {message.startsWith("This invite was sent to") && <SignOutButton />}
+      <FormMessage>{refusal?.message}</FormMessage>
+      {refusal?.wrongEmail && <SignOutButton next={`/invite/${token}`} />}
     </div>
   );
 }

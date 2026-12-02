@@ -1,3 +1,4 @@
+import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { INVITE_TTL_DAYS, cleanEmail, inviteState, maskEmail } from "@/domain/invites";
@@ -176,13 +177,21 @@ export async function listInvites(userId: string, familyId: string): Promise<Inv
   const actor = await getActor(userId, familyId);
   let where: Prisma.InviteWhereInput;
   if (canReviewInvites(actor)) {
+    // Open invites stay until someone acts on them; closed ones drop off after a while.
+    // Accepted ones show up as members instead.
     where = {
       familyId,
-      status: { not: "ACCEPTED" },
-      createdAt: { gte: new Date(Date.now() - LIST_WINDOW_DAYS * DAY_MS) },
+      OR: [
+        { status: { in: ["PENDING_APPROVAL", "ACTIVE"] } },
+        {
+          status: { in: ["DECLINED", "REVOKED"] },
+          updatedAt: { gte: new Date(Date.now() - LIST_WINDOW_DAYS * DAY_MS) },
+        },
+      ],
     };
   } else if (actor.role === "INVITER") {
-    where = { familyId, invitedById: userId, status: { not: "ACCEPTED" } };
+    // Inviters follow every invite they sent, including the accepted ones.
+    where = { familyId, invitedById: userId };
   } else {
     throw new ForbiddenError();
   }
@@ -282,7 +291,46 @@ export async function getInviteByToken(token: string): Promise<PublicInvite> {
   };
 }
 
-export type AcceptResult = { ok: true; familyId: string } | { ok: false; message: string };
+export type AcceptResult =
+  | { ok: true; familyId: string }
+  /** `wrong_email`: signing in as someone else may help; `state`: the invite itself can't be used. */
+  | { ok: false; reason: "wrong_email" | "state"; message: string };
+
+/** Accepting needs the user's verified email to be the invite's (stored lowercased). */
+function verifiedEmailMatches(
+  user: { email: string; emailVerified: boolean } | null,
+  inviteEmail: string,
+): boolean {
+  return Boolean(user && user.emailVerified && user.email.trim().toLowerCase() === inviteEmail);
+}
+
+export interface InviteViewerStatus {
+  familyId: string;
+  /** The viewer already belongs to the invite's family. */
+  member: boolean;
+  /** The viewer's verified email is the one the invite was sent to. */
+  emailMatches: boolean;
+}
+
+/** Read-only: what the accept page needs to know about the signed-in viewer before they tap Join. */
+export async function getInviteViewerStatus(userId: string, token: string): Promise<InviteViewerStatus> {
+  const invite = token
+    ? await prisma.invite.findUnique({ where: { token }, select: { familyId: true, email: true } })
+    : null;
+  if (!invite) throw new NotFoundError();
+  const [membership, user] = await Promise.all([
+    prisma.membership.findUnique({
+      where: { familyId_userId: { familyId: invite.familyId, userId } },
+      select: { id: true },
+    }),
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } }),
+  ]);
+  return {
+    familyId: invite.familyId,
+    member: membership !== null,
+    emailMatches: verifiedEmailMatches(user, invite.email),
+  };
+}
 
 /** The user-facing reason an invite in this state can't be accepted. */
 export function inviteRefusal(state: InviteState, invitedByName: string, maskedEmail: string): string {
@@ -320,7 +368,7 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
         });
         if (stillMember) return { ok: true, familyId: current.familyId };
       }
-      return { ok: false, message: inviteRefusal(state, current.invitedByName, masked) };
+      return { ok: false, reason: "state", message: inviteRefusal(state, current.invitedByName, masked) };
     };
 
     if (inviteState(invite, new Date()) !== "open") return await answerByState(invite);
@@ -329,8 +377,8 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
       where: { id: userId },
       select: { email: true, emailVerified: true },
     });
-    if (!user || !user.emailVerified || user.email.trim().toLowerCase() !== invite.email) {
-      return { ok: false, message: inviteRefusal("open", invite.invitedByName, masked) };
+    if (!verifiedEmailMatches(user, invite.email)) {
+      return { ok: false, reason: "wrong_email", message: inviteRefusal("open", invite.invitedByName, masked) };
     }
 
     // Claim the invite first; if someone else got there, answer by its new state.

@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { canInvite, canManageMembers, canReviewInvites } from "@/domain/membership";
 import { ActionForm } from "@/components/action-form";
+import { LocalDate } from "@/components/local-date";
 import { orNotFound } from "@/server/action-errors";
 import { getFamilyView } from "@/server/families";
 import { listInvites, type InviteSummary } from "@/server/invites";
@@ -30,10 +31,8 @@ async function Members({ params }: { params: Promise<{ familyId: string }> }) {
   const canManage = canManageMembers(actor);
   const mayInvite = canInvite(actor, "MEMBER");
   const canReview = canReviewInvites(actor);
-  // Accepted invites show up as members instead.
-  const invites = mayInvite
-    ? (await orNotFound(() => listInvites(user.id, familyId))).filter((i) => i.state !== "used")
-    : [];
+  // Guardians' list leaves out accepted invites (they show up as members); inviters see theirs.
+  const invites = mayInvite ? await orNotFound(() => listInvites(user.id, familyId)) : [];
   const childOptions: ChildOption[] = children.map((c) => ({ id: c.id, name: c.name }));
 
   return (
@@ -101,12 +100,18 @@ async function Members({ params }: { params: Promise<{ familyId: string }> }) {
   );
 }
 
-function statusLabel(invite: InviteSummary): string {
+function statusLabel(invite: InviteSummary): ReactNode {
   switch (invite.state) {
     case "awaiting_approval":
       return "Waiting for approval";
     case "open":
-      return `Sent — expires ${invite.expiresAt?.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+      return invite.expiresAt ? (
+        <>
+          Sent — expires <LocalDate date={invite.expiresAt} />
+        </>
+      ) : (
+        "Sent"
+      );
     case "expired":
       return "Expired";
     case "invalid":
@@ -164,7 +169,7 @@ function InviteRow({
         </div>
       )}
 
-      {canReview && invite.state === "open" && invite.link && (
+      {invite.state === "open" && invite.link && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-start gap-2">
             <CopyLinkButton
@@ -172,14 +177,17 @@ function InviteRow({
               label="Copy link"
               ariaLabel={`Copy invite link for ${invite.email}`}
             />
-            <ActionForm
-              action={revokeInviteAction.bind(null, ...bound)}
-              submitLabel="Revoke"
-              pendingLabel="Revoking…"
-              ariaLabel={`Revoke invite for ${invite.email}`}
-              variant="danger"
-              className="flex flex-col gap-1"
-            />
+            {canReview && (
+              <ActionForm
+                action={revokeInviteAction.bind(null, ...bound)}
+                submitLabel="Revoke"
+                pendingLabel="Revoking…"
+                ariaLabel={`Revoke invite for ${invite.email}`}
+                variant="danger"
+                confirmMessage={`Revoke the invite for ${invite.email}? The link will stop working.`}
+                className="flex flex-col gap-1"
+              />
+            )}
           </div>
           <InviteLink link={invite.link} />
         </div>

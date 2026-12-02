@@ -125,7 +125,7 @@ export function InviteForm({
       </form>
 
       {sent && (
-        <div role="status" className="flex flex-col gap-2 rounded-xl border-2 border-green-300 bg-green-50 p-4">
+        <div className="flex flex-col gap-2 rounded-xl border-2 border-green-300 bg-green-50 p-4">
           {sent.link ? (
             <>
               <p className="text-lg font-semibold">Invite ready</p>
