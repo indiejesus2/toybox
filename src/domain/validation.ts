@@ -25,11 +25,29 @@ export function cleanOptionalText(value: unknown, field: string, max: number): s
   return cleanText(text, field, { min: 1, max });
 }
 
+const WEB_URL_IN_TEXT = /https?:\/\/\S+/i;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"’”»]+$/;
+const BARE_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#]|$)/i;
+
+/**
+ * Turns what people paste into a link candidate: share-sheet text ("Cool Toy https://a.co/d/x")
+ * yields its first http(s) URL; a bare "target.com/p/x" gets https:// in front. Anything else is
+ * returned as is, for the http(s) check to accept or reject.
+ */
+function linkFromPaste(text: string): string {
+  if (/\s/.test(text)) {
+    const found = WEB_URL_IN_TEXT.exec(text);
+    return found ? found[0].replace(TRAILING_PUNCTUATION, "") : text;
+  }
+  return BARE_HOST.test(text) ? `https://${text}` : text;
+}
+
 export function cleanUrl(value: unknown): { url: string; urlKey: string } | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== "string") throw new ValidationError("Links must start with http:// or https://");
-  const url = value.trim();
-  if (url === "") return null;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const url = linkFromPaste(trimmed);
   if (url.length > 2000) throw new ValidationError("Links must be 2000 characters or fewer");
   const urlKey = normalizeProductUrl(url);
   if (urlKey === null) throw new ValidationError("Links must start with http:// or https://");
