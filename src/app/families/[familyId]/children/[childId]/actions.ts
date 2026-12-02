@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { runAction, type ActionResult } from "@/server/action-errors";
+import { runAction, STALE_ITEM_MESSAGE, type ActionResult } from "@/server/action-errors";
 import { addItem, confirmGiven, deleteItem, markGiven, rejectGiven, updateItem } from "@/server/items";
 import { requireUser } from "@/server/session";
 
@@ -15,6 +15,10 @@ function itemFields(formData: FormData) {
     note: formData.get("note"),
   };
 }
+
+// Actions on an existing item answer "not found" inline: a late tap on a removed item shouldn't
+// replace the whole page. Same message whether it was deleted, hidden, or never in this family.
+const staleItem = { notFoundMessage: STALE_ITEM_MESSAGE };
 
 function revalidateChild(familyId: string, childId: string) {
   revalidatePath(`/families/${familyId}`);
@@ -47,7 +51,7 @@ export async function updateItemAction(
   formData: FormData,
 ): Promise<ActionResult> {
   const user = await requireUser();
-  const result = await runAction(() => updateItem(user.id, familyId, itemId, itemFields(formData)));
+  const result = await runAction(() => updateItem(user.id, familyId, itemId, itemFields(formData)), staleItem);
   if (result.ok) revalidateChild(familyId, childId);
   return result;
 }
@@ -59,7 +63,7 @@ async function itemStep(
   step: (userId: string) => Promise<void>,
 ): Promise<ActionResult> {
   const user = await requireUser();
-  const result = await runAction(() => step(user.id));
+  const result = await runAction(() => step(user.id), staleItem);
   if (result.ok) revalidateChild(familyId, childId);
   return result;
 }

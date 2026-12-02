@@ -1,6 +1,7 @@
 "use client";
 
-import { startTransition, useActionState, useRef, type FormEvent, type ReactNode } from "react";
+import { startTransition, useActionState, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import type { ActionResult } from "@/server/action-errors";
 import { FormMessage } from "@/components/auth-ui";
 
@@ -17,6 +18,37 @@ export function buttonClass(variant: keyof typeof BUTTON_STYLES = "primary") {
 }
 
 /**
+ * Shows an action's error inline. When the result says the screen is out of date (`refresh`), it
+ * also offers a Refresh button; the message stays until the fresh data has arrived.
+ */
+export function ActionError({ state }: { state: ActionResult<unknown> | null }) {
+  const router = useRouter();
+  const [refreshing, startRefresh] = useTransition();
+  const [cleared, setCleared] = useState<ActionResult<unknown> | null>(null);
+  if (!state || state.ok || !("error" in state) || state === cleared) return null;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <FormMessage>{state.error}</FormMessage>
+      {state.refresh && (
+        <button
+          type="button"
+          disabled={refreshing}
+          className={buttonClass("secondary")}
+          onClick={() =>
+            startRefresh(() => {
+              setCleared(state);
+              router.refresh();
+            })
+          }
+        >
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
  * A form that calls a Server Action and shows its error inline. Fields keep their values on error
  * (we submit manually, so React doesn't reset the form) and are cleared after a successful save.
  */
@@ -25,6 +57,7 @@ export function ActionForm({
   submitLabel,
   pendingLabel,
   variant = "primary",
+  ariaLabel,
   confirmMessage,
   className = "flex flex-col gap-4",
   children,
@@ -33,6 +66,8 @@ export function ActionForm({
   submitLabel: string;
   pendingLabel?: string;
   variant?: keyof typeof BUTTON_STYLES;
+  /** Accessible name for the button when the visible label needs context, e.g. which item. */
+  ariaLabel?: string;
   /** Ask before submitting, e.g. for deletes. */
   confirmMessage?: string;
   className?: string;
@@ -58,10 +93,10 @@ export function ActionForm({
   return (
     <form ref={formRef} onSubmit={onSubmit} className={className}>
       {children}
-      <button type="submit" disabled={pending} className={buttonClass(variant)}>
+      <button type="submit" disabled={pending} aria-label={ariaLabel} className={buttonClass(variant)}>
         {pending ? (pendingLabel ?? submitLabel) : submitLabel}
       </button>
-      <FormMessage>{state && !state.ok && "error" in state ? state.error : null}</FormMessage>
+      <ActionError state={state} />
     </form>
   );
 }

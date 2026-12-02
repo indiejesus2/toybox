@@ -12,9 +12,13 @@ describe("runAction", () => {
       ok: false,
       error: "Item name is required",
     });
+  });
+
+  it("flags conflicts so the form can offer a refresh", async () => {
     await expect(runAction(() => Promise.reject(new ConflictError("Already updated")))).resolves.toEqual({
       ok: false,
       error: "Already updated",
+      refresh: true,
     });
   });
 
@@ -29,6 +33,26 @@ describe("runAction", () => {
     await expect(runAction(() => Promise.reject(new NotFoundError()))).rejects.toMatchObject({
       digest: expect.stringContaining("404"),
     });
+  });
+
+  it("with notFoundMessage, returns that message instead of the not-found signal", async () => {
+    const message = "That item isn't here any more — it may have been removed.";
+    await expect(runAction(() => Promise.reject(new NotFoundError()), { notFoundMessage: message })).resolves.toEqual({
+      ok: false,
+      error: message,
+      refresh: true,
+    });
+  });
+
+  it("notFoundMessage does not change other outcomes", async () => {
+    const opts = { notFoundMessage: "gone" };
+    await expect(runAction(async () => 1, opts)).resolves.toEqual({ ok: true, data: 1 });
+    await expect(runAction(() => Promise.reject(new ForbiddenError()), opts)).resolves.toEqual({
+      ok: false,
+      error: "You don't have permission to do that.",
+    });
+    const boom = new Error("boom");
+    await expect(runAction(() => Promise.reject(boom), opts)).rejects.toBe(boom);
   });
 
   it("rethrows unexpected errors", async () => {
