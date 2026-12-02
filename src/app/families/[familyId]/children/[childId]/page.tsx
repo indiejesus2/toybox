@@ -111,18 +111,19 @@ function ItemCard({ item, familyId, childName }: { item: ItemView; familyId: str
   const actions = (
     <>
       {item.canMarkGiven && (
-        <ActionForm action={markGivenAction.bind(null, ...bound)} submitLabel="Mark as given" pendingLabel="Saving…" variant="secondary" className="flex flex-col gap-1" />
+        <ActionForm action={markGivenAction.bind(null, ...bound)} submitLabel="Mark as given" ariaLabel={`Mark ${item.name} as given`} pendingLabel="Saving…" variant="secondary" className="flex flex-col gap-1" />
       )}
       {item.canConfirm && (
         <>
-          <ActionForm action={confirmGivenAction.bind(null, ...bound)} submitLabel="Confirm" pendingLabel="Confirming…" className="flex flex-col gap-1" />
-          <ActionForm action={rejectGivenAction.bind(null, ...bound)} submitLabel="Reject" pendingLabel="Rejecting…" variant="secondary" className="flex flex-col gap-1" />
+          <ActionForm action={confirmGivenAction.bind(null, ...bound)} submitLabel="Confirm" ariaLabel={`Confirm ${item.name} was given`} pendingLabel="Confirming…" className="flex flex-col gap-1" />
+          <ActionForm action={rejectGivenAction.bind(null, ...bound)} submitLabel="Reject" ariaLabel={`Reject ${item.name} as given`} pendingLabel="Rejecting…" variant="secondary" className="flex flex-col gap-1" />
         </>
       )}
       {item.canEdit && (
         <ActionForm
           action={deleteItemAction.bind(null, ...bound)}
           submitLabel="Delete"
+          ariaLabel={`Delete ${item.name}`}
           pendingLabel="Deleting…"
           variant="danger"
           confirmMessage={`Delete “${item.name}”?`}

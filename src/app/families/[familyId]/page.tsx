@@ -53,12 +53,14 @@ async function Family({ params }: { params: Promise<{ familyId: string }> }) {
                     <ActionForm
                       action={confirmGivenAction.bind(null, familyId, item.childId, item.id)}
                       submitLabel="Confirm"
+                      ariaLabel={`Confirm ${item.name} was given`}
                       pendingLabel="Confirming…"
                       className="flex flex-col gap-1"
                     />
                     <ActionForm
                       action={rejectGivenAction.bind(null, familyId, item.childId, item.id)}
                       submitLabel="Reject"
+                      ariaLabel={`Reject ${item.name} as given`}
                       pendingLabel="Rejecting…"
                       variant="secondary"
                       className="flex flex-col gap-1"

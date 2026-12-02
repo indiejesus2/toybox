@@ -2,8 +2,8 @@
 
 import { startTransition, useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ActionResult } from "@/server/action-errors";
-import { buttonClass, type FormAction } from "@/components/action-form";
-import { Field, FormMessage } from "@/components/auth-ui";
+import { ActionError, buttonClass, type FormAction } from "@/components/action-form";
+import { Field } from "@/components/auth-ui";
 import { CATEGORY_LABELS } from "@/lib/item-categories";
 
 export interface EditableFields {
@@ -11,6 +11,14 @@ export interface EditableFields {
   url: string | null;
   category: string | null;
   note: string | null;
+}
+
+/** Guardians often add several things of the same kind in a row, so Has/Planned stays selected. */
+function clearKeepingStatus(form: HTMLFormElement, status: FormDataEntryValue | null) {
+  form.reset();
+  for (const radio of form.querySelectorAll<HTMLInputElement>('input[type="radio"][name="status"]')) {
+    radio.checked = radio.value === status;
+  }
 }
 
 const inputClass = "min-h-11 rounded-lg border border-current/30 bg-white px-3 text-base font-normal";
@@ -40,7 +48,7 @@ export function ItemForm({
       const result = await action(prev, formData);
       if (result.ok) {
         if (editing) onDone?.();
-        else formRef.current?.reset();
+        else if (formRef.current) clearKeepingStatus(formRef.current, formData.get("status"));
       }
       return result;
     },
@@ -48,7 +56,6 @@ export function ItemForm({
   );
 
   const duplicates = state && !state.ok && "duplicates" in state && state !== dismissed ? state.duplicates : null;
-  const error = state && !state.ok && "error" in state ? state.error : null;
 
   // Submitting manually keeps the typed values on screen when the server says no.
   function submit(form: HTMLFormElement, confirmDuplicate: boolean) {
@@ -105,8 +112,11 @@ export function ItemForm({
       <Field
         label="Link (optional)"
         name="url"
-        type="url"
+        type="text"
         inputMode="url"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         maxLength={2000}
         placeholder="https://…"
         defaultValue={item?.url ?? ""}
@@ -127,7 +137,7 @@ export function ItemForm({
         <textarea name="note" rows={3} maxLength={1000} defaultValue={item?.note ?? ""} className={`${inputClass} py-2`} />
       </label>
 
-      <FormMessage>{error}</FormMessage>
+      <ActionError state={state} />
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={pending} className={buttonClass("primary")}>
           {pending ? "Saving…" : editing ? "Save changes" : "Add"}
@@ -173,7 +183,12 @@ export function EditableItem({
     <>
       {children}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={buttonClass("secondary")} onClick={() => setEditing(true)}>
+        <button
+          type="button"
+          aria-label={`Edit ${item.name}`}
+          className={buttonClass("secondary")}
+          onClick={() => setEditing(true)}
+        >
           Edit
         </button>
         {actions}
