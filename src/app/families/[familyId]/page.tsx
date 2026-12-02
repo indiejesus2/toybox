@@ -2,7 +2,9 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ActionForm } from "@/components/action-form";
 import { Field } from "@/components/auth-ui";
+import { canReviewInvites } from "@/domain/membership";
 import { getFamilyView } from "@/server/families";
+import { listInvites } from "@/server/invites";
 import { listPendingConfirmations } from "@/server/items";
 import { requireUser } from "@/server/session";
 import { orNotFound } from "@/server/action-errors";
@@ -20,17 +22,36 @@ export default function FamilyPage({ params }: PageProps<"/families/[familyId]">
 async function Family({ params }: { params: Promise<{ familyId: string }> }) {
   const { familyId } = await params;
   const user = await requireUser();
-  const { family, actor, children, pending } = await orNotFound(async () => {
+  const { family, actor, children, pending, invitesWaiting } = await orNotFound(async () => {
     const view = await getFamilyView(user.id, familyId);
     const pending = await listPendingConfirmations(user.id, familyId);
-    return { ...view, pending };
+    const invitesWaiting = canReviewInvites(view.actor)
+      ? (await listInvites(user.id, familyId)).filter((i) => i.state === "awaiting_approval").length
+      : 0;
+    return { ...view, pending, invitesWaiting };
   });
   const isGuardian = actor.role === "GUARDIAN";
   const today = new Date();
 
   return (
     <>
-      <h1 className="text-3xl font-bold">{family.name}</h1>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-3xl font-bold">{family.name}</h1>
+        <Link
+          href={`/families/${familyId}/members`}
+          className="flex min-h-11 w-fit items-center text-amber-800 underline"
+        >
+          Members ›
+        </Link>
+        {invitesWaiting > 0 && (
+          <Link
+            href={`/families/${familyId}/members`}
+            className="flex min-h-11 items-center rounded-xl border-2 border-amber-300 bg-amber-50 px-4 font-medium text-amber-950"
+          >
+            {invitesWaiting === 1 ? "1 invite waiting for you" : `${invitesWaiting} invites waiting for you`}
+          </Link>
+        )}
+      </div>
 
       {pending.length > 0 && (
         <section aria-labelledby="pending-heading" className="flex flex-col gap-3">
@@ -45,7 +66,9 @@ async function Family({ params }: { params: Promise<{ familyId: string }> }) {
                   <br />
                   <span className="text-stone-700">
                     for {item.childName}
-                    {item.fromName && <> · from {item.fromName}</>}
+                    {item.fromName && (
+                      <> · from {item.fromName}{item.fromFormer && " (former member)"}</>
+                    )}
                   </span>
                 </p>
                 {item.canConfirm && (

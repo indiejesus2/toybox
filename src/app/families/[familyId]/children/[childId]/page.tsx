@@ -93,7 +93,12 @@ function ItemCard({ item, familyId, childName }: { item: ItemView; familyId: str
           </span>
         )}
       </p>
-      {item.fromName && <p className="text-stone-700">from {item.fromName}</p>}
+      {item.fromName && (
+        <p className="text-stone-700">
+          from {item.fromName}
+          {item.fromFormer && " (former member)"}
+        </p>
+      )}
       {item.note && <p className="whitespace-pre-line break-words">{item.note}</p>}
       {item.url && (
         <a
