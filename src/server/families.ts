@@ -80,7 +80,7 @@ export async function getFamilyView(
 
   const children = await prisma.child.findMany({
     where: { familyId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     include: { items: { select: { status: true } } },
   });
 
