@@ -1,0 +1,172 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Better Auth models (shape from Better Auth 1.7's core schema; the prisma
+// adapter checks it at startup). `phone` is a user.additionalFields entry.
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id
+  name          String
+  email         String
+  emailVerified Boolean   @default(false)
+  image         String?
+  phone         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+
+  memberships  Membership[]
+  plannedItems Item[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ---------------------------------------------------------------------------
+// Toybox models
+// ---------------------------------------------------------------------------
+
+enum Role {
+  GUARDIAN
+  INVITER
+  MEMBER
+}
+
+enum ChildAccess {
+  ALL
+  SELECTED
+}
+
+enum ItemStatus {
+  HAS
+  PLANNED
+  GIVEN_PENDING
+}
+
+enum ItemCategory {
+  TOY
+  BOOK
+  GAME
+  OTHER
+}
+
+model Family {
+  id          String       @id @default(cuid())
+  name        String
+  createdAt   DateTime     @default(now())
+  children    Child[]
+  memberships Membership[]
+}
+
+model Child {
+  id        String            @id @default(cuid())
+  familyId  String
+  family    Family            @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  name      String
+  birthday  DateTime?         @db.Date
+  createdAt DateTime          @default(now())
+  items     Item[]
+  visibleTo MembershipChild[]
+
+  @@index([familyId])
+}
+
+model Membership {
+  id              String            @id @default(cuid())
+  familyId        String
+  family          Family            @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role            Role
+  childAccess     ChildAccess       @default(ALL)
+  createdAt       DateTime          @default(now())
+  visibleChildren MembershipChild[]
+
+  @@unique([familyId, userId])
+}
+
+model MembershipChild {
+  membershipId String
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  childId      String
+  child        Child      @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@id([membershipId, childId])
+}
+
+model Item {
+  id         String        @id @default(cuid())
+  childId    String
+  child      Child         @relation(fields: [childId], references: [id], onDelete: Cascade)
+  name       String
+  note       String?
+  category   ItemCategory?
+  url        String?
+  urlKey     String?
+  status     ItemStatus
+  fromUserId String?
+  fromUser   User?         @relation(fields: [fromUserId], references: [id], onDelete: SetNull)
+  fromName   String?
+  givenAt    DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  @@index([childId])
+}
