@@ -272,6 +272,9 @@ describe("items", () => {
     const id = await plan(s.ben.id, s.familyId, s.maya, "Train");
     await markGiven(s.ben.id, s.familyId, id);
     await expect(markGiven(s.ben.id, s.familyId, id)).rejects.toThrow(ConflictError);
+    await expect(markGiven(s.ben.id, s.familyId, id)).rejects.toThrow(
+      "This item was just changed by someone else. Refresh to see the latest.",
+    );
     await rejectGiven(s.mom.id, s.familyId, id);
     await expect(rejectGiven(s.mom.id, s.familyId, id)).rejects.toThrow(ConflictError);
   });

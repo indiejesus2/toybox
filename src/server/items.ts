@@ -206,7 +206,7 @@ export async function deleteItem(userId: string, familyId: string, itemId: strin
 async function throwStale(itemId: string): Promise<never> {
   const stillThere = await prisma.item.count({ where: { id: itemId } });
   if (stillThere === 0) throw new NotFoundError();
-  throw new ConflictError("This gift was already updated by someone else.");
+  throw new ConflictError("This item was just changed by someone else. Refresh to see the latest.");
 }
 
 /**
