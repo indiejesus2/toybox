@@ -58,7 +58,12 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
         </fieldset>
       </form>
       <p className="text-sm">
-        <Link className="inline-block min-h-11 py-3 underline" href="/forgot-password">Forgot password?</Link>
+        <Link
+          className="inline-block min-h-11 py-3 underline"
+          href={nextParam ? `/forgot-password?next=${encodeURIComponent(nextParam)}` : "/forgot-password"}
+        >
+          Forgot password?
+        </Link>
       </p>
       <p className="text-sm">
         New here? <Link className="underline" href={nextParam ? `/sign-up?next=${encodeURIComponent(nextParam)}` : "/sign-up"}>Create an account</Link>

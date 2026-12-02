@@ -5,21 +5,33 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthCard, Field, FormMessage, SubmitButton } from "@/components/auth-ui";
 import { authClient } from "@/lib/auth-client";
+import { safeNextPath } from "@/lib/safe-next-path";
 
-/** Reads ?token= / ?error= from the URL, so it renders inside the page's Suspense boundary. */
+/** Reads ?token= / ?error= / ?next= from the URL, so it renders inside the page's Suspense boundary. */
 export function ResetPasswordFromUrl() {
   const params = useSearchParams();
-  return <ResetPasswordForm token={params.get("token")} failed={Boolean(params.get("error"))} />;
+  return (
+    <ResetPasswordForm
+      token={params.get("token")}
+      failed={Boolean(params.get("error"))}
+      nextParam={params.get("next")}
+    />
+  );
 }
 
-/** `disabled` renders the static shell shown until the URL has been read on the client. */
+/**
+ * `nextParam` (e.g. an invite) is passed on to sign-in. `disabled` renders the static shell shown
+ * until the URL has been read on the client.
+ */
 export function ResetPasswordForm({
   token,
   failed = false,
+  nextParam = null,
   disabled = false,
 }: {
   token: string | null;
   failed?: boolean;
+  nextParam?: string | null;
   disabled?: boolean;
 }) {
   const router = useRouter();
@@ -38,14 +50,23 @@ export function ResetPasswordForm({
       setError(error.message ?? "Could not reset your password.");
       return;
     }
-    router.push("/sign-in");
+    router.push(
+      nextParam
+        ? `/sign-in?next=${encodeURIComponent(safeNextPath(nextParam, window.location.origin))}`
+        : "/sign-in",
+    );
   }
 
   if (!disabled && (!token || failed)) {
     return (
       <AuthCard title="Reset password">
         <p>This reset link is invalid or has expired.</p>
-        <Link className="underline" href="/forgot-password">Request a new link</Link>
+        <Link
+          className="underline"
+          href={nextParam ? `/forgot-password?next=${encodeURIComponent(nextParam)}` : "/forgot-password"}
+        >
+          Request a new link
+        </Link>
       </AuthCard>
     );
   }
