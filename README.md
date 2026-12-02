@@ -1,36 +1,83 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Toybox
 
-## Getting Started
+Guardians catalog what a child already has; relatives plan gifts without buying duplicates.
+Next.js 16 (App Router, `cacheComponents`), Prisma 7 on Postgres, Better Auth, Vitest.
 
-First, run the development server:
+## Prerequisites
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- Node.js 22.12+ (or 24+) and npm
+
+## Setup
+
+1. Install dependencies:
+
+   ```sh
+   npm install
+   ```
+
+   If Prisma later complains that its engines are missing, approve its install scripts and reinstall:
+   `npm install-scripts approve prisma @prisma/engines`.
+
+2. Copy `.env.example` to `.env` and fill in the values:
+
+   - `BETTER_AUTH_SECRET`: generate one with
+     `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+   - `BETTER_AUTH_URL`: `http://localhost:3000` for local dev
+   - `DATABASE_URL` / `TEST_DATABASE_URL`: see the next step
+
+3. Start the two local Postgres databases (one for dev, one for tests) and copy their URLs:
+
+   ```sh
+   npx prisma dev -d
+   npx prisma dev -n toybox-test -d
+   npx prisma dev ls
+   ```
+
+   Use each instance's **TCP** URL (`postgres://…`): `default` → `DATABASE_URL`, `toybox-test` →
+   `TEST_DATABASE_URL`. They must differ — the tests empty every table, and refuse to run if the two
+   are the same.
+
+4. Create the schema and the demo data:
+
+   ```sh
+   npx prisma migrate dev
+   npm run db:seed
+   ```
+
+   The seed creates a "Demo Family" (children Maya and Leo) and three verified accounts, all with the
+   password `toybox-dev-123`:
+
+   | Email                 | Role in Demo Family        |
+   | --------------------- | -------------------------- |
+   | `parent@toybox.test`  | Guardian                   |
+   | `grandma@toybox.test` | Inviter                    |
+   | `friend@toybox.test`  | Member (can only see Maya) |
+
+5. Run the app at http://localhost:3000:
+
+   ```sh
+   npm run dev
+   ```
+
+## Email in this phase
+
+There is no email provider yet. Verification and password-reset emails are printed to the dev
+server console (look for `[email] to=…`); open the link from there.
+
+## Checks
+
+```sh
+npm test          # Vitest; migrates the test database first
+npm run lint
+npx tsc --noEmit
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Troubleshooting
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `prisma dev` reports "Lock file is already being held": wait a few seconds and run it again.
+- `prisma migrate dev` fails with `type "Role" already exists` on the shadow database: `prisma dev`
+  databases are named `template1`, so once it has the schema, Prisma's temporary shadow copy does
+  too. To apply migrations you pulled, use `npx prisma migrate deploy` instead. To create a new
+  migration, temporarily set `datasource.shadowDatabaseUrl` in `prisma.config.ts` to the instance's
+  shadow database (`shadowDatabaseUrl` inside the base64 `api_key` of its `prisma+postgres://` URL).
