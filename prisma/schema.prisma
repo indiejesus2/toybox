@@ -140,6 +140,7 @@ model Membership {
   visibleChildren MembershipChild[]
 
   @@unique([familyId, userId])
+  @@index([userId])
 }
 
 model MembershipChild {
@@ -169,4 +170,5 @@ model Item {
   updatedAt  DateTime      @updatedAt
 
   @@index([childId])
+  @@index([fromUserId])
 }
