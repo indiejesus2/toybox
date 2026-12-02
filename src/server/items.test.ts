@@ -233,6 +233,29 @@ describe("items", () => {
     await expect(markGiven(s.friend.id, s.familyId, id)).rejects.toThrow(NotFoundError);
   });
 
+  it("a guardian of another family cannot touch this family's items through their own family id", async () => {
+    const s = await setup();
+    const planned = await plan(s.ben.id, s.familyId, s.maya, "Train");
+    const pending = await plan(s.ben.id, s.familyId, s.maya, "Kite");
+    await markGiven(s.ben.id, s.familyId, pending);
+    const before = await prisma.item.findMany({ orderBy: { id: "asc" } });
+
+    const otherGuardian = await createTestUser("Other Mom");
+    const other = await createTestFamily({ guardian: otherGuardian, childNames: ["Zed"] });
+    const b = other.familyId;
+    const g = otherGuardian.id;
+
+    await expect(updateItem(g, b, planned, { name: "Hacked" })).rejects.toThrow(NotFoundError);
+    await expect(deleteItem(g, b, planned)).rejects.toThrow(NotFoundError);
+    await expect(markGiven(g, b, planned)).rejects.toThrow(NotFoundError);
+    await expect(confirmGiven(g, b, pending)).rejects.toThrow(NotFoundError);
+    await expect(rejectGiven(g, b, pending)).rejects.toThrow(NotFoundError);
+    await expect(addItem(g, b, s.maya, { name: "Sneaky", status: "HAS" }, once)).rejects.toThrow(NotFoundError);
+    await expect(addItem(g, b, s.maya, { name: "Sneaky", status: "PLANNED" }, once)).rejects.toThrow(NotFoundError);
+
+    expect(await prisma.item.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+  });
+
   it("markGiven is forbidden on another member's gift and on a Has item", async () => {
     const s = await setup();
     const sue = await createTestUser("Aunt Sue");
