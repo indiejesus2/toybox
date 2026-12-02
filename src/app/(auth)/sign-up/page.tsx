@@ -35,10 +35,10 @@ export default function SignUpPage() {
   return (
     <AuthCard title="Create your account">
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <Field label="Name" name="name" autoComplete="name" required />
+        <Field label="Name" name="name" autoComplete="name" maxLength={100} required />
         <Field label="Email" name="email" type="email" autoComplete="email" required />
         <Field label="Password" name="password" type="password" autoComplete="new-password" minLength={8} required />
-        <Field label="Phone (optional)" name="phone" type="tel" autoComplete="tel" />
+        <Field label="Phone (optional)" name="phone" type="tel" autoComplete="tel" maxLength={30} />
         <FormMessage>{error}</FormMessage>
         <SubmitButton pending={pending}>{pending ? "Creating…" : "Sign up"}</SubmitButton>
       </form>

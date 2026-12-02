@@ -35,6 +35,43 @@ describe("auth", () => {
     const user = await prisma.user.findUniqueOrThrow({ where: { email: "p@example.test" } });
     expect(user.phone).toBeNull();
   });
+
+  const signUp = (body: { name: string; phone?: string }) =>
+    auth.api.signUpEmail({ body: { email: "n@example.test", password: "correct-horse-1", ...body } });
+
+  it("sign-up trims name and phone", async () => {
+    await signUp({ name: "  Grandma Jo  ", phone: "  555-0100 " });
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "n@example.test" } });
+    expect(user).toMatchObject({ name: "Grandma Jo", phone: "555-0100" });
+  });
+
+  it("sign-up rejects a whitespace-only name", async () => {
+    await expect(signUp({ name: "   " })).rejects.toThrow("Name must be between 1 and 100 characters");
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it("sign-up rejects a name over 100 characters and a phone over 30", async () => {
+    await expect(signUp({ name: "a".repeat(101) })).rejects.toThrow("Name must be between 1 and 100 characters");
+    await expect(signUp({ name: "Jo", phone: "1".repeat(31) })).rejects.toThrow(
+      "Phone must be between 1 and 30 characters",
+    );
+    expect(await prisma.user.count()).toBe(0);
+  });
+
+  it("whitespace-only phone is stored as null", async () => {
+    await signUp({ name: "Jo", phone: "   " });
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "n@example.test" } });
+    expect(user.phone).toBeNull();
+  });
+
+  it("profile updates are trimmed and checked too", async () => {
+    await signUp({ name: "Jo" });
+    const { id } = await prisma.user.findUniqueOrThrow({ where: { email: "n@example.test" } });
+    const ctx = await auth.$context;
+    await ctx.internalAdapter.updateUser(id, { name: "  Jo Ann " });
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: "Jo Ann" });
+    await expect(ctx.internalAdapter.updateUser(id, { name: " " })).rejects.toThrow("Name must be between");
+  });
 });
 
 describe("test factories", () => {
