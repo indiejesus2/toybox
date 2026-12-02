@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useState, SubmitEvent } from "react";
 import { AuthCard, Field, FormMessage, SubmitButton } from "@/components/auth-ui";
 import { authClient } from "@/lib/auth-client";
 import { safeNextPath } from "@/lib/safe-next-path";
@@ -18,9 +18,10 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
-  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
+    const formEl = e.currentTarget;
+    const form = new FormData(formEl);
     const email = String(form.get("email"));
     setPending(true);
     setError("");
@@ -39,6 +40,8 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
       setPending(false);
       return;
     }
+    formEl.reset();
+    setPending(false);
     router.push(safeNextPath(nextParam, window.location.origin));
     router.refresh();
   }
