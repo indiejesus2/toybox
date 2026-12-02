@@ -31,6 +31,8 @@ export interface ItemView {
   url: string | null;
   status: ItemStatus;
   fromName: string | null;
+  /** The planner has left the family: the name stays, the account link is gone. */
+  fromFormer: boolean;
   givenAt: Date | null;
   isMine: boolean;
   canEdit: boolean;
@@ -85,6 +87,7 @@ function toView(actor: Actor, row: ItemRow): ItemView {
     url: row.url,
     status: row.status,
     fromName: row.fromName,
+    fromFormer: row.fromName !== null && row.fromUserId === null,
     givenAt: row.givenAt,
     isMine: row.fromUserId === actor.userId,
     canEdit: canEditItem(actor, row),

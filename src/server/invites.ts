@@ -69,7 +69,7 @@ function expiryFromNow(): Date {
 }
 
 /** Returns the ids to store: none for ALL, otherwise the de-duplicated children, each checked against the family. */
-async function checkVisibility(familyId: string, visibility: InviteVisibility): Promise<string[]> {
+export async function checkVisibility(familyId: string, visibility: InviteVisibility): Promise<string[]> {
   if (visibility.childAccess === "ALL") return [];
   const ids = [...new Set(visibility.childIds)];
   const found = await prisma.child.count({ where: { familyId, id: { in: ids } } });

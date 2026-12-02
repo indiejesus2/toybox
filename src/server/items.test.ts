@@ -63,6 +63,15 @@ describe("items", () => {
     expect(view.has[0]).toMatchObject({ fromName: null, isMine: false, canEdit: true });
   });
 
+  it("fromFormer is false for current planners and guardian Has items", async () => {
+    const s = await setup();
+    await plan(s.ben.id, s.familyId, s.maya, "Train");
+    await addItem(s.mom.id, s.familyId, s.maya, { name: "Ball", status: "HAS" }, once);
+    const view = await getChildView(s.mom.id, s.familyId, s.maya);
+    expect(view.planned[0].fromFormer).toBe(false);
+    expect(view.has[0].fromFormer).toBe(false);
+  });
+
   it("link is validated", async () => {
     const s = await setup();
     await expect(
