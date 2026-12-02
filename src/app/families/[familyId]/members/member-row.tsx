@@ -98,7 +98,7 @@ export function MemberRow({
       ? "Sees all children"
       : `Sees ${
           childOptions
-            .filter((c) => member.visibleChildIds.includes(c.id))
+            .filter((c) => member.visibleChildIds?.includes(c.id))
             .map((c) => c.name)
             .join(", ") || "no children"
         }`;
@@ -166,8 +166,8 @@ export function MemberRow({
                 <VisibilityFields
                   legend="Children they see"
                   childOptions={childOptions}
-                  childAccess={member.childAccess}
-                  checkedIds={member.visibleChildIds}
+                  childAccess={member.childAccess ?? "ALL"}
+                  checkedIds={member.visibleChildIds ?? []}
                 />
               </ActionForm>
             )}

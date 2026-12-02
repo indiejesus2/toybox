@@ -1,3 +1,4 @@
+import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { assertKeepsAGuardian, canManageMembers, canSeeContactDetails } from "@/domain/membership";
 import type { ChildAccess, Role } from "@/domain/permissions";
@@ -9,11 +10,11 @@ import type { InviteVisibility } from "@/server/invites";
 
 export interface MemberView {
   membershipId: string;
-  userId: string;
   name: string;
   role: Role;
-  childAccess: ChildAccess;
-  visibleChildIds: string[];
+  /** Null unless the viewer manages members: who sees which child is for guardians only. */
+  childAccess: ChildAccess | null;
+  visibleChildIds: string[] | null;
   isYou: boolean;
   /** Null unless the viewer may see contact details. */
   email: string | null;
@@ -25,6 +26,7 @@ const ROLE_ORDER: Record<Role, number> = { GUARDIAN: 0, INVITER: 1, MEMBER: 2 };
 export async function listMembers(userId: string, familyId: string): Promise<MemberView[]> {
   const actor = await getActor(userId, familyId);
   const showContact = canSeeContactDetails(actor);
+  const showVisibility = canManageMembers(actor);
   const rows = await prisma.membership.findMany({
     where: { familyId },
     include: {
@@ -35,11 +37,10 @@ export async function listMembers(userId: string, familyId: string): Promise<Mem
   return rows
     .map((m) => ({
       membershipId: m.id,
-      userId: m.userId,
       name: m.user.name,
       role: m.role,
-      childAccess: m.childAccess,
-      visibleChildIds: m.visibleChildren.map((v) => v.childId),
+      childAccess: showVisibility ? m.childAccess : null,
+      visibleChildIds: showVisibility ? m.visibleChildren.map((v) => v.childId) : null,
       isYou: m.userId === userId,
       email: showContact ? m.user.email : null,
       phone: showContact ? m.user.phone : null,
@@ -72,11 +73,37 @@ async function inTransaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>
   try {
     return await prisma.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+    if (isWriteConflict(error)) {
       throw new ConflictError("The family was just changed by someone else. Refresh to see the latest.");
     }
     throw error;
   }
+}
+
+/**
+ * A serialization failure (SQLSTATE 40001) or deadlock. Prisma reports one raised by a query as
+ * P2034, but one raised at COMMIT reaches us as the adapter's raw DriverAdapterError.
+ */
+function isWriteConflict(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === "P2034";
+  if (!(error instanceof Error) || error.name !== "DriverAdapterError") return false;
+  const cause = (error as { cause?: { kind?: unknown } }).cause;
+  return cause?.kind === "TransactionWriteConflict";
+}
+
+const OPEN_INVITE: Prisma.InviteWhereInput = { status: { in: ["PENDING_APPROVAL", "ACTIVE"] } };
+
+/** Revokes open invites this person sent in this family; `onlyRoles` limits it to invites for those roles. */
+async function revokeOpenInvitesBy(
+  tx: Prisma.TransactionClient,
+  familyId: string,
+  userId: string,
+  onlyRoles?: Role[],
+): Promise<void> {
+  await tx.invite.updateMany({
+    where: { familyId, invitedById: userId, ...OPEN_INVITE, ...(onlyRoles ? { role: { in: onlyRoles } } : {}) },
+    data: { status: "REVOKED" },
+  });
 }
 
 async function guardianCount(tx: Prisma.TransactionClient, familyId: string): Promise<number> {
@@ -93,7 +120,7 @@ export async function changeRole(
   await inTransaction(async (tx) => {
     const current = await tx.membership.findFirst({
       where: { id: membershipId, familyId },
-      select: { role: true },
+      select: { role: true, userId: true },
     });
     if (!current) throw new NotFoundError();
     if (current.role === "GUARDIAN" && role !== "GUARDIAN") {
@@ -103,6 +130,11 @@ export async function changeRole(
     const widen = role === "GUARDIAN" ? { childAccess: "ALL" as const } : {};
     await tx.membership.update({ where: { id: target.id }, data: { role, ...widen } });
     if (role === "GUARDIAN") await tx.membershipChild.deleteMany({ where: { membershipId } });
+    // Invites they can no longer send stop working: members send none, inviters only member invites.
+    if (role === "MEMBER") await revokeOpenInvitesBy(tx, familyId, current.userId);
+    else if (role === "INVITER" && current.role === "GUARDIAN") {
+      await revokeOpenInvitesBy(tx, familyId, current.userId, ["INVITER", "GUARDIAN"]);
+    }
   });
 }
 
@@ -122,7 +154,10 @@ export async function setChildVisibility(
   });
 }
 
-/** Deletes the membership; their gifts stay, labelled by the name already stored on each item. */
+/**
+ * Deletes the membership and revokes the invites they sent that are still open; their gifts stay,
+ * labelled by the name already stored on each item.
+ */
 async function deleteMembership(familyId: string, membershipId: string): Promise<void> {
   await inTransaction(async (tx) => {
     const target = await tx.membership.findFirst({
@@ -133,6 +168,7 @@ async function deleteMembership(familyId: string, membershipId: string): Promise
     if (target.role === "GUARDIAN") assertKeepsAGuardian(await guardianCount(tx, familyId), true);
     await tx.membershipChild.deleteMany({ where: { membershipId } });
     await tx.membership.delete({ where: { id: membershipId } });
+    await revokeOpenInvitesBy(tx, familyId, target.userId);
     await tx.item.updateMany({
       where: { fromUserId: target.userId, child: { familyId } },
       data: { fromUserId: null },

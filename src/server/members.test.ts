@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getActor, getFamilyView } from "@/server/families";
 import { addItem, deleteItem, getChildView, markGiven } from "@/server/items";
 import {
@@ -14,6 +14,9 @@ import { createTestFamily, createTestUser } from "@/test/factories";
 import { resetDb } from "@/test/setup-db";
 
 beforeEach(resetDb);
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const GUARDIAN_MESSAGE = "A family needs at least one guardian. Make someone else a guardian first.";
 
@@ -49,6 +52,33 @@ async function plan(userId: string, familyId: string, childId: string, name: str
   return r.id;
 }
 
+async function invite(
+  familyId: string,
+  by: { id: string; name: string },
+  email: string,
+  opts: { role?: "MEMBER" | "INVITER" | "GUARDIAN"; status?: "PENDING_APPROVAL" | "ACTIVE" | "ACCEPTED" } = {},
+) {
+  const status = opts.status ?? "ACTIVE";
+  const row = await prisma.invite.create({
+    data: {
+      familyId,
+      email,
+      role: opts.role ?? "MEMBER",
+      status,
+      token: `t-${Math.random().toString(36).slice(2)}`,
+      invitedById: by.id,
+      invitedByName: by.name,
+      expiresAt: status === "PENDING_APPROVAL" ? null : new Date(Date.now() + 86_400_000),
+    },
+  });
+  return row.id;
+}
+
+async function statuses(ids: Record<string, string>) {
+  const rows = await prisma.invite.findMany({ where: { id: { in: Object.values(ids) } } });
+  return Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, rows.find((r) => r.id === id)!.status]));
+}
+
 describe("members", () => {
   it("members see names and roles, guardians also see contact details", async () => {
     const s = await setup();
@@ -66,6 +96,9 @@ describe("members", () => {
     expect(asMom.find((m) => m.name === "Ben")?.email).toBe(s.ben.email);
     const friend = asMom.find((m) => m.name === "Friend")!;
     expect(friend).toMatchObject({ childAccess: "SELECTED", visibleChildIds: [s.maya] });
+    // Who sees which child is for guardians only.
+    expect(asBen.every((m) => m.childAccess === null && m.visibleChildIds === null)).toBe(true);
+    expect(asBen[0]).not.toHaveProperty("userId");
     await expect(listMembers((await createTestUser()).id, s.familyId)).rejects.toThrow(NotFoundError);
   });
 
@@ -226,5 +259,152 @@ describe("members", () => {
     ).rejects.toThrow(NotFoundError);
     await expect(removeMember(s.mom.id, s.familyId, foreign)).rejects.toThrow(NotFoundError);
     expect(await prisma.membership.count({ where: { id: foreign } })).toBe(1);
+  });
+
+  it("removing someone revokes their open invites in this family only", async () => {
+    const s = await setup();
+    const grandmaId = await membershipId(s, s.grandma.id);
+    await changeRole(s.mom.id, s.familyId, grandmaId, "GUARDIAN");
+    const other = await createTestFamily({ guardian: s.grandma });
+    const ids = {
+      active: await invite(s.familyId, s.grandma, "a@example.com", { role: "GUARDIAN" }),
+      pending: await invite(s.familyId, s.grandma, "b@example.com", { status: "PENDING_APPROVAL" }),
+      accepted: await invite(s.familyId, s.grandma, "c@example.com", { status: "ACCEPTED" }),
+      momsOwn: await invite(s.familyId, s.mom, "d@example.com"),
+      otherFamily: await invite(other.familyId, s.grandma, "e@example.com"),
+    };
+
+    await removeMember(s.mom.id, s.familyId, grandmaId);
+
+    expect(await statuses(ids)).toEqual({
+      active: "REVOKED",
+      pending: "REVOKED",
+      accepted: "ACCEPTED",
+      momsOwn: "ACTIVE",
+      otherFamily: "ACTIVE",
+    });
+  });
+
+  it("leaving revokes your open invites", async () => {
+    const s = await setup();
+    const ids = {
+      pending: await invite(s.familyId, s.grandma, "b@example.com", { status: "PENDING_APPROVAL" }),
+      active: await invite(s.familyId, s.grandma, "c@example.com"),
+      momsOwn: await invite(s.familyId, s.mom, "d@example.com"),
+    };
+    await leaveFamily(s.grandma.id, s.familyId);
+    expect(await statuses(ids)).toEqual({ pending: "REVOKED", active: "REVOKED", momsOwn: "ACTIVE" });
+  });
+
+  it("a guardian demoted to inviter keeps only their open member invites", async () => {
+    const s = await setup();
+    const grandmaId = await membershipId(s, s.grandma.id);
+    await changeRole(s.mom.id, s.familyId, grandmaId, "GUARDIAN");
+    const ids = {
+      member: await invite(s.familyId, s.grandma, "a@example.com"),
+      inviter: await invite(s.familyId, s.grandma, "b@example.com", { role: "INVITER" }),
+      guardian: await invite(s.familyId, s.grandma, "c@example.com", { role: "GUARDIAN" }),
+      momsOwn: await invite(s.familyId, s.mom, "d@example.com", { role: "GUARDIAN" }),
+    };
+    await changeRole(s.mom.id, s.familyId, grandmaId, "INVITER");
+    expect(await statuses(ids)).toEqual({
+      member: "ACTIVE",
+      inviter: "REVOKED",
+      guardian: "REVOKED",
+      momsOwn: "ACTIVE",
+    });
+  });
+
+  it("someone demoted to member loses all their open invites", async () => {
+    const s = await setup();
+    const grandmaId = await membershipId(s, s.grandma.id);
+    await changeRole(s.mom.id, s.familyId, grandmaId, "GUARDIAN");
+    const ids = {
+      member: await invite(s.familyId, s.grandma, "a@example.com"),
+      guardian: await invite(s.familyId, s.grandma, "b@example.com", { role: "GUARDIAN" }),
+      accepted: await invite(s.familyId, s.grandma, "c@example.com", { status: "ACCEPTED" }),
+    };
+    await changeRole(s.mom.id, s.familyId, grandmaId, "MEMBER");
+    expect(await statuses(ids)).toEqual({ member: "REVOKED", guardian: "REVOKED", accepted: "ACCEPTED" });
+
+    // An inviter made a member can't invite any more either.
+    const benId = await membershipId(s, s.ben.id);
+    await changeRole(s.mom.id, s.familyId, benId, "INVITER");
+    const pending = await invite(s.familyId, s.ben, "e@example.com", { status: "PENDING_APPROVAL" });
+    await changeRole(s.mom.id, s.familyId, benId, "MEMBER");
+    expect(await statuses({ pending })).toEqual({ pending: "REVOKED" });
+  });
+
+  it("two guardians demoting each other at once leaves exactly one guardian", async () => {
+    const s = await setup();
+    const momId = await membershipId(s, s.mom.id);
+    const grandmaId = await membershipId(s, s.grandma.id);
+    await changeRole(s.mom.id, s.familyId, grandmaId, "GUARDIAN");
+
+    const results = await Promise.allSettled([
+      changeRole(s.mom.id, s.familyId, grandmaId, "MEMBER"),
+      changeRole(s.grandma.id, s.familyId, momId, "MEMBER"),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const [rejected] = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(rejected).toBeDefined();
+    const reason = rejected.reason as Error;
+    expect(reason instanceof ConflictError || reason.message === GUARDIAN_MESSAGE).toBe(true);
+    expect(await prisma.membership.count({ where: { familyId: s.familyId, role: "GUARDIAN" } })).toBe(1);
+  });
+
+  it("when both demotions read the guardian count before either writes, the loser gets a conflict", async (ctx) => {
+    // `prisma dev` (PGlite) serves one connection at a time, so two transactions can't overlap there;
+    // run against a real Postgres to exercise this (TEST_DATABASE_URL=postgres://… npm test).
+    const [{ version }] = await prisma.$queryRaw<Array<{ version: string }>>`SELECT version()`;
+    if (version.includes("PGlite")) ctx.skip();
+
+    const s = await setup();
+    const momId = await membershipId(s, s.mom.id);
+    const grandmaId = await membershipId(s, s.grandma.id);
+    await changeRole(s.mom.id, s.familyId, grandmaId, "GUARDIAN");
+
+    // Hold each transaction's role update until both have counted the guardians.
+    let arrived = 0;
+    let release!: () => void;
+    const bothCounted = new Promise<void>((resolve) => (release = resolve));
+    const realTransaction = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(prisma, "$transaction").mockImplementation(((fn: unknown, options: unknown) => {
+      if (typeof fn !== "function") return realTransaction(fn, options);
+      return realTransaction(
+        (tx: typeof prisma) =>
+          fn(
+            new Proxy(tx, {
+              get(target, key) {
+                const value = Reflect.get(target, key);
+                if (key !== "membership") return value;
+                return new Proxy(value, {
+                  get(model, method) {
+                    const real = Reflect.get(model, method);
+                    if (method !== "update") return real;
+                    return async (args: unknown) => {
+                      if (++arrived === 2) release();
+                      await bothCounted;
+                      return real.call(model, args);
+                    };
+                  },
+                });
+              },
+            }),
+          ),
+        options,
+      );
+    }) as never);
+
+    const results = await Promise.allSettled([
+      changeRole(s.mom.id, s.familyId, grandmaId, "MEMBER"),
+      changeRole(s.grandma.id, s.familyId, momId, "MEMBER"),
+    ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const [rejected] = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    expect(rejected.reason).toBeInstanceOf(ConflictError);
+    expect(await prisma.membership.count({ where: { familyId: s.familyId, role: "GUARDIAN" } })).toBe(1);
   });
 });
