@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
-import { INVITE_TTL_DAYS, cleanEmail, inviteState } from "@/domain/invites";
+import { INVITE_TTL_DAYS, cleanEmail, inviteState, maskEmail } from "@/domain/invites";
 import type { InviteState, InviteStatus } from "@/domain/invites";
 import {
   canInvite,
@@ -256,4 +256,106 @@ export async function declineInvite(userId: string, familyId: string, inviteId: 
 
 export async function revokeInvite(userId: string, familyId: string, inviteId: string): Promise<void> {
   await closeInvite(userId, familyId, inviteId, ["PENDING_APPROVAL", "ACTIVE"], "REVOKED");
+}
+
+export interface PublicInvite {
+  familyName: string;
+  invitedByName: string;
+  maskedEmail: string;
+  state: InviteState;
+}
+
+/** What the accept page may show to anyone holding the link. */
+export async function getInviteByToken(token: string): Promise<PublicInvite> {
+  const invite = token
+    ? await prisma.invite.findUnique({
+        where: { token },
+        include: { family: { select: { name: true } } },
+      })
+    : null;
+  if (!invite) throw new NotFoundError();
+  return {
+    familyName: invite.family.name,
+    invitedByName: invite.invitedByName,
+    maskedEmail: maskEmail(invite.email),
+    state: inviteState(invite, new Date()),
+  };
+}
+
+export type AcceptResult = { ok: true; familyId: string } | { ok: false; message: string };
+
+function refusal(state: InviteState, invitedByName: string, maskedEmail: string): string {
+  switch (state) {
+    case "expired":
+      return `This invite has expired. Ask ${invitedByName} for a new one.`;
+    case "awaiting_approval":
+      return "This invite is waiting for a guardian to approve it.";
+    case "used":
+      return "This invite has already been used.";
+    case "invalid":
+      return "This invite is no longer valid.";
+    case "open":
+      return `This invite was sent to ${maskedEmail}. Sign in with that email to accept it.`;
+  }
+}
+
+export async function acceptInvite(userId: string, token: string): Promise<AcceptResult> {
+  return prisma.$transaction(async (tx) => {
+    const load = () =>
+      token
+        ? tx.invite.findUnique({ where: { token }, include: { visibleChildren: true } })
+        : Promise.resolve(null);
+    const invite = await load();
+    if (!invite) throw new NotFoundError();
+
+    const masked = maskEmail(invite.email);
+    const answerByState = (current: NonNullable<typeof invite>): AcceptResult => {
+      const state = inviteState(current, new Date());
+      if (state === "used" && current.acceptedById === userId) {
+        return { ok: true, familyId: current.familyId };
+      }
+      return { ok: false, message: refusal(state, current.invitedByName, masked) };
+    };
+
+    if (inviteState(invite, new Date()) !== "open") return answerByState(invite);
+
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerified: true },
+    });
+    if (!user || !user.emailVerified || user.email.trim().toLowerCase() !== invite.email) {
+      return { ok: false, message: refusal("open", invite.invitedByName, masked) };
+    }
+
+    // Claim the invite first; if someone else got there, answer by its new state.
+    const claimed = await tx.invite.updateMany({
+      where: { id: invite.id, status: "ACTIVE", expiresAt: { gt: new Date() } },
+      data: { status: "ACCEPTED", acceptedById: userId },
+    });
+    if (claimed.count === 0) {
+      const current = await load();
+      if (!current) throw new NotFoundError();
+      return answerByState(current);
+    }
+
+    const existing = await tx.membership.findUnique({
+      where: { familyId_userId: { familyId: invite.familyId, userId } },
+      select: { id: true },
+    });
+    if (!existing) {
+      const guardian = invite.role === "GUARDIAN";
+      await tx.membership.create({
+        data: {
+          familyId: invite.familyId,
+          userId,
+          role: invite.role,
+          childAccess: guardian ? "ALL" : invite.childAccess,
+          visibleChildren: guardian
+            ? undefined
+            : { create: invite.visibleChildren.map((c) => ({ childId: c.childId })) },
+        },
+      });
+    }
+    return { ok: true, familyId: invite.familyId };
+  });
 }

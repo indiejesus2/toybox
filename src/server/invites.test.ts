@@ -5,10 +5,13 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@
 import {
   approveInvite,
   createInvite,
+  acceptInvite,
   declineInvite,
+  getInviteByToken,
   listInvites,
   revokeInvite,
 } from "@/server/invites";
+import { getActor } from "@/server/families";
 import { createTestFamily, createTestUser } from "@/test/factories";
 import { resetDb } from "@/test/setup-db";
 
@@ -317,5 +320,180 @@ describe("listInvites", () => {
     const stranger = await createTestUser("Stranger");
     await expect(listInvites(stranger.id, familyId)).rejects.toThrow(NotFoundError);
     await expect(approveInvite(stranger.id, familyId, pending.id)).rejects.toThrow(NotFoundError);
+  });
+});
+
+async function userWithEmail(name: string, email: string, emailVerified = true) {
+  return prisma.user.create({
+    data: { id: `u-${name}-${Math.random().toString(36).slice(2)}`, name, email, emailVerified },
+  });
+}
+
+async function activeInvite(
+  mom: { id: string },
+  familyId: string,
+  opts: { role?: "MEMBER" | "GUARDIAN"; childIds?: string[] } = {},
+) {
+  const invite = await createInvite(mom.id, familyId, {
+    email: "aunt@example.com",
+    role: opts.role ?? "MEMBER",
+    visibility: opts.childIds ? { childAccess: "SELECTED", childIds: opts.childIds } : undefined,
+  });
+  const token = invite.link!.split("/invite/")[1];
+  return { invite, token };
+}
+
+const WRONG_EMAIL = "This invite was sent to a•••@example.com. Sign in with that email to accept it.";
+
+describe("getInviteByToken", () => {
+  it("returns family, inviter, masked email and state", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    expect(await getInviteByToken(token)).toEqual({
+      familyName: "Test Family",
+      invitedByName: "Mom",
+      maskedEmail: "a•••@example.com",
+      state: "open",
+    });
+  });
+
+  it("unknown or empty tokens are not found", async () => {
+    await expect(getInviteByToken("nope")).rejects.toThrow(NotFoundError);
+    await expect(getInviteByToken("")).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("acceptInvite", () => {
+  it("creates the membership with the invite's role and visibility", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const { token } = await activeInvite(mom, familyId, { childIds: [childIds.Maya] });
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+
+    expect(await acceptInvite(aunt.id, token)).toEqual({ ok: true, familyId });
+    const actor = await getActor(aunt.id, familyId);
+    expect(actor.role).toBe("MEMBER");
+    expect(actor.childAccess).toBe("SELECTED");
+    expect(actor.visibleChildIds).toEqual([childIds.Maya]);
+    const row = await prisma.invite.findFirstOrThrow({ where: { token } });
+    expect(row.status).toBe("ACCEPTED");
+    expect(row.acceptedById).toBe(aunt.id);
+  });
+
+  it("a GUARDIAN invite gives ALL access with no child rows", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const { token } = await activeInvite(mom, familyId, { role: "GUARDIAN", childIds: [childIds.Maya] });
+    const co = await userWithEmail("Co", "aunt@example.com");
+    await acceptInvite(co.id, token);
+    const actor = await getActor(co.id, familyId);
+    expect(actor.role).toBe("GUARDIAN");
+    expect(actor.childAccess).toBe("ALL");
+    expect(actor.visibleChildIds).toEqual([]);
+  });
+
+  it("email match ignores case", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    const aunt = await userWithEmail("Aunt", "Aunt@Example.com");
+    expect(await acceptInvite(aunt.id, token)).toEqual({ ok: true, familyId });
+  });
+
+  it("wrong email is refused", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    const other = await userWithEmail("Other", "other@example.com");
+    expect(await acceptInvite(other.id, token)).toEqual({ ok: false, message: WRONG_EMAIL });
+    expect(await prisma.membership.count({ where: { userId: other.id } })).toBe(0);
+    expect((await prisma.invite.findFirstOrThrow({ where: { token } })).status).toBe("ACTIVE");
+  });
+
+  it("unverified email is refused", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    const aunt = await userWithEmail("Aunt", "aunt@example.com", false);
+    expect(await acceptInvite(aunt.id, token)).toEqual({ ok: false, message: WRONG_EMAIL });
+    expect(await prisma.membership.count({ where: { userId: aunt.id } })).toBe(0);
+  });
+
+  it("unknown token is not found", async () => {
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    await expect(acceptInvite(aunt.id, "nope")).rejects.toThrow(NotFoundError);
+  });
+
+  it("expired invite", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    await prisma.invite.update({ where: { token }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    expect(await acceptInvite(aunt.id, token)).toEqual({
+      ok: false,
+      message: "This invite has expired. Ask Mom for a new one.",
+    });
+    expect(await prisma.membership.count({ where: { userId: aunt.id } })).toBe(0);
+  });
+
+  it("revoked and declined invites", async () => {
+    const { mom, grandma, familyId } = await setup();
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    const { invite, token } = await activeInvite(mom, familyId);
+    await revokeInvite(mom.id, familyId, invite.id);
+    expect(await acceptInvite(aunt.id, token)).toEqual({
+      ok: false,
+      message: "This invite is no longer valid.",
+    });
+
+    const pending = await createInvite(grandma.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
+    await declineInvite(mom.id, familyId, pending.id);
+    const row = await prisma.invite.findUniqueOrThrow({ where: { id: pending.id } });
+    expect(await acceptInvite(aunt.id, row.token)).toEqual({
+      ok: false,
+      message: "This invite is no longer valid.",
+    });
+  });
+
+  it("pending approval", async () => {
+    const { grandma, familyId } = await setup();
+    const pending = await createInvite(grandma.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
+    const row = await prisma.invite.findUniqueOrThrow({ where: { id: pending.id } });
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    expect(await acceptInvite(aunt.id, row.token)).toEqual({
+      ok: false,
+      message: "This invite is waiting for a guardian to approve it.",
+    });
+  });
+
+  it("used by someone else is refused; the same user reopening is ok", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    await acceptInvite(aunt.id, token);
+
+    expect(await acceptInvite(aunt.id, token)).toEqual({ ok: true, familyId });
+    const other = await userWithEmail("Other", "other@example.com");
+    expect(await acceptInvite(other.id, token)).toEqual({
+      ok: false,
+      message: "This invite has already been used.",
+    });
+  });
+
+  it("an existing member is left unchanged and the invite is marked accepted", async () => {
+    const { mom, ben, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId, { role: "GUARDIAN" });
+    await prisma.user.update({ where: { id: ben.id }, data: { email: "aunt@example.com" } });
+
+    expect(await acceptInvite(ben.id, token)).toEqual({ ok: true, familyId });
+    const row = await prisma.invite.findFirstOrThrow({ where: { token } });
+    expect(row.status).toBe("ACCEPTED");
+    expect(row.acceptedById).toBe(ben.id);
+    expect(await prisma.membership.count({ where: { familyId, userId: ben.id } })).toBe(1);
+    expect((await getActor(ben.id, familyId)).role).toBe("MEMBER");
+  });
+
+  it("a child deleted after the invite is skipped", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const { token } = await activeInvite(mom, familyId, { childIds: [childIds.Maya, childIds.Leo] });
+    await prisma.child.delete({ where: { id: childIds.Leo } });
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    expect(await acceptInvite(aunt.id, token)).toEqual({ ok: true, familyId });
+    expect((await getActor(aunt.id, familyId)).visibleChildIds).toEqual([childIds.Maya]);
   });
 });
