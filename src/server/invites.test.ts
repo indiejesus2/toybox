@@ -475,6 +475,19 @@ describe("acceptInvite", () => {
     });
   });
 
+  it("the same user reopening after being removed from the family is refused", async () => {
+    const { mom, familyId } = await setup();
+    const { token } = await activeInvite(mom, familyId);
+    const aunt = await userWithEmail("Aunt", "aunt@example.com");
+    await acceptInvite(aunt.id, token);
+    await prisma.membership.delete({ where: { familyId_userId: { familyId, userId: aunt.id } } });
+
+    expect(await acceptInvite(aunt.id, token)).toEqual({
+      ok: false,
+      message: "This invite has already been used.",
+    });
+  });
+
   it("an existing member is left unchanged and the invite is marked accepted", async () => {
     const { mom, ben, familyId } = await setup();
     const { token } = await activeInvite(mom, familyId, { role: "GUARDIAN" });

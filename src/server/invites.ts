@@ -284,7 +284,8 @@ export async function getInviteByToken(token: string): Promise<PublicInvite> {
 
 export type AcceptResult = { ok: true; familyId: string } | { ok: false; message: string };
 
-function refusal(state: InviteState, invitedByName: string, maskedEmail: string): string {
+/** The user-facing reason an invite in this state can't be accepted. */
+export function inviteRefusal(state: InviteState, invitedByName: string, maskedEmail: string): string {
   switch (state) {
     case "expired":
       return `This invite has expired. Ask ${invitedByName} for a new one.`;
@@ -309,22 +310,27 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
     if (!invite) throw new NotFoundError();
 
     const masked = maskEmail(invite.email);
-    const answerByState = (current: NonNullable<typeof invite>): AcceptResult => {
+    const answerByState = async (current: NonNullable<typeof invite>): Promise<AcceptResult> => {
       const state = inviteState(current, new Date());
       if (state === "used" && current.acceptedById === userId) {
-        return { ok: true, familyId: current.familyId };
+        // Only while they are still in the family: someone removed since must not be let back in.
+        const stillMember = await tx.membership.findUnique({
+          where: { familyId_userId: { familyId: current.familyId, userId } },
+          select: { id: true },
+        });
+        if (stillMember) return { ok: true, familyId: current.familyId };
       }
-      return { ok: false, message: refusal(state, current.invitedByName, masked) };
+      return { ok: false, message: inviteRefusal(state, current.invitedByName, masked) };
     };
 
-    if (inviteState(invite, new Date()) !== "open") return answerByState(invite);
+    if (inviteState(invite, new Date()) !== "open") return await answerByState(invite);
 
     const user = await tx.user.findUnique({
       where: { id: userId },
       select: { email: true, emailVerified: true },
     });
     if (!user || !user.emailVerified || user.email.trim().toLowerCase() !== invite.email) {
-      return { ok: false, message: refusal("open", invite.invitedByName, masked) };
+      return { ok: false, message: inviteRefusal("open", invite.invitedByName, masked) };
     }
 
     // Claim the invite first; if someone else got there, answer by its new state.
@@ -335,7 +341,7 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
     if (claimed.count === 0) {
       const current = await load();
       if (!current) throw new NotFoundError();
-      return answerByState(current);
+      return await answerByState(current);
     }
 
     const existing = await tx.membership.findUnique({

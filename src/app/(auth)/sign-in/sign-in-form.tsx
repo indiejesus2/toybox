@@ -23,12 +23,13 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
     const formEl = e.currentTarget;
     const form = new FormData(formEl);
     const email = String(form.get("email"));
+    const next = safeNextPath(nextParam, window.location.origin);
     setPending(true);
     setError("");
     const { error } = await authClient.signIn.email({ email, password: String(form.get("password")) });
     if (error) {
       if (error.code === "EMAIL_NOT_VERIFIED") {
-        const resend = await authClient.sendVerificationEmail({ email, callbackURL: "/families" });
+        const resend = await authClient.sendVerificationEmail({ email, callbackURL: next });
         setError(
           resend.error
             ? "Couldn't send a new link — try again in a minute."
@@ -42,7 +43,7 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
     }
     formEl.reset();
     setPending(false);
-    router.push(safeNextPath(nextParam, window.location.origin));
+    router.push(next);
     router.refresh();
   }
 
@@ -60,7 +61,7 @@ export function SignInForm({ nextParam, disabled = false }: { nextParam: string 
         <Link className="inline-block min-h-11 py-3 underline" href="/forgot-password">Forgot password?</Link>
       </p>
       <p className="text-sm">
-        New here? <Link className="underline" href="/sign-up">Create an account</Link>
+        New here? <Link className="underline" href={nextParam ? `/sign-up?next=${encodeURIComponent(nextParam)}` : "/sign-up"}>Create an account</Link>
       </p>
     </AuthCard>
   );
