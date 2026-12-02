@@ -26,6 +26,8 @@ model User {
 
   memberships  Membership[]
   plannedItems Item[]
+  invitesSent  Invite[]     @relation("InviteInviter")
+  invitesTaken Invite[]     @relation("InviteAcceptor")
 
   @@unique([email])
   @@map("user")
@@ -94,6 +96,14 @@ enum ChildAccess {
   SELECTED
 }
 
+enum InviteStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  ACCEPTED
+  DECLINED
+  REVOKED
+}
+
 enum ItemStatus {
   HAS
   PLANNED
@@ -113,6 +123,7 @@ model Family {
   createdAt   DateTime     @default(now())
   children    Child[]
   memberships Membership[]
+  invites     Invite[]
 }
 
 model Child {
@@ -124,6 +135,7 @@ model Child {
   createdAt DateTime          @default(now())
   items     Item[]
   visibleTo MembershipChild[]
+  invitedTo InviteChild[]
 
   @@index([familyId])
 }
@@ -171,4 +183,36 @@ model Item {
 
   @@index([childId])
   @@index([fromUserId])
+}
+
+model Invite {
+  id              String        @id @default(cuid())
+  familyId        String
+  family          Family        @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  email           String
+  role            Role
+  childAccess     ChildAccess   @default(ALL)
+  status          InviteStatus
+  token           String        @unique
+  invitedById     String?
+  invitedBy       User?         @relation("InviteInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitedByName   String
+  expiresAt       DateTime?
+  acceptedById    String?
+  acceptedBy      User?         @relation("InviteAcceptor", fields: [acceptedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  visibleChildren InviteChild[]
+
+  @@index([familyId, status])
+  @@index([email])
+}
+
+model InviteChild {
+  inviteId String
+  invite   Invite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  childId  String
+  child    Child  @relation(fields: [childId], references: [id], onDelete: Cascade)
+
+  @@id([inviteId, childId])
 }
