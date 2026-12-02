@@ -16,6 +16,9 @@ const FAMILY_NAME = "Demo Family";
 async function ensureUser(name: string, email: string): Promise<string> {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
+    if (!existing.emailVerified) {
+      await prisma.user.update({ where: { id: existing.id }, data: { emailVerified: true } });
+    }
     console.log(`skip user ${email} (exists)`);
     return existing.id;
   }

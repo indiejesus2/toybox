@@ -5,16 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { AuthCard, Field, FormMessage, SubmitButton } from "@/components/auth-ui";
 import { authClient } from "@/lib/auth-client";
-
-function safeNext(value: string | null): string {
-  return value && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")
-    ? value
-    : "/families";
-}
+import { safeNextPath } from "@/lib/safe-next-path";
 
 export function SignInForm() {
   const router = useRouter();
-  const next = safeNext(useSearchParams().get("next"));
+  const nextParam = useSearchParams().get("next");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -27,15 +22,19 @@ export function SignInForm() {
     const { error } = await authClient.signIn.email({ email, password: String(form.get("password")) });
     if (error) {
       if (error.code === "EMAIL_NOT_VERIFIED") {
-        await authClient.sendVerificationEmail({ email, callbackURL: "/families" });
-        setError("Please confirm your email first — we've sent you a new link.");
+        const resend = await authClient.sendVerificationEmail({ email, callbackURL: "/families" });
+        setError(
+          resend.error
+            ? "Couldn't send a new link — try again in a minute."
+            : "Please confirm your email first — we've sent you a new link.",
+        );
       } else {
         setError(error.message ?? "Could not sign in.");
       }
       setPending(false);
       return;
     }
-    router.push(next);
+    router.push(safeNextPath(nextParam, window.location.origin));
     router.refresh();
   }
 
