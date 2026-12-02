@@ -59,6 +59,8 @@ export function ActionForm({
   variant = "primary",
   ariaLabel,
   confirmMessage,
+  successMessage,
+  resetOnSuccess = true,
   className = "flex flex-col gap-4",
   children,
 }: {
@@ -70,6 +72,10 @@ export function ActionForm({
   ariaLabel?: string;
   /** Ask before submitting, e.g. for deletes. */
   confirmMessage?: string;
+  /** Shown under the button after a successful save. */
+  successMessage?: string;
+  /** Clear the fields after a successful save (default). Turn off for edit forms that keep their values. */
+  resetOnSuccess?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
@@ -77,7 +83,7 @@ export function ActionForm({
   const [state, formAction, pending] = useActionState<ActionResult<unknown> | null, FormData>(
     async (prev, formData) => {
       const result = await action(prev, formData);
-      if (result.ok) formRef.current?.reset();
+      if (result.ok && resetOnSuccess) formRef.current?.reset();
       return result;
     },
     null,
@@ -97,6 +103,11 @@ export function ActionForm({
         {pending ? (pendingLabel ?? submitLabel) : submitLabel}
       </button>
       <ActionError state={state} />
+      {successMessage && state?.ok && (
+        <p role="status" className="text-sm text-green-800">
+          {successMessage}
+        </p>
+      )}
     </form>
   );
 }

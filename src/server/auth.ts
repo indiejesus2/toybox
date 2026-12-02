@@ -3,18 +3,15 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
-import { cleanOptionalText, cleanText, ValidationError } from "@/domain/validation";
+import { cleanProfile } from "@/domain/profile";
+import { ValidationError } from "@/domain/validation";
 import { prisma } from "@/server/db";
 import { sendEmail } from "@/server/email";
 
-/** Trims and length-checks the profile fields people type (name 1–100, phone 0–30). */
-function cleanProfile<T extends { name?: unknown; phone?: unknown }>(data: T): T {
+/** Runs the shared profile rules, reporting a rule failure to Better Auth as a bad request. */
+function cleanProfileForAuth<T extends { name?: unknown; phone?: unknown }>(data: T): T {
   try {
-    return {
-      ...data,
-      ...("name" in data ? { name: cleanText(data.name, "Name", { min: 1, max: 100 }) } : {}),
-      ...("phone" in data ? { phone: cleanOptionalText(data.phone, "Phone", 30) } : {}),
-    };
+    return cleanProfile(data);
   } catch (e) {
     if (e instanceof ValidationError) throw new APIError("BAD_REQUEST", { message: e.message });
     throw e;
@@ -53,8 +50,8 @@ export const auth = betterAuth({
   },
   databaseHooks: {
     user: {
-      create: { before: async (user) => ({ data: cleanProfile(user) }) },
-      update: { before: async (data) => ({ data: cleanProfile(data) }) },
+      create: { before: async (user) => ({ data: cleanProfileForAuth(user) }) },
+      update: { before: async (data) => ({ data: cleanProfileForAuth(data) }) },
     },
   },
   plugins: [nextCookies()],
