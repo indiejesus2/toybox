@@ -22,6 +22,22 @@ function item(over: Partial<ExistingItem>): ExistingItem {
 const seeAll = () => true;
 
 describe("normalizeProductUrl", () => {
+  it("amazon links on amazon.com.<cc> stores reduce to ASIN", () => {
+    for (const host of ["amazon.com.au", "www.amazon.com.mx", "amazon.com.br", "amazon.co.uk", "amazon.de"]) {
+      expect(normalizeProductUrl(`https://${host}/Name/dp/B07XYZ1234`)).toBe("amazon:B07XYZ1234");
+    }
+    expect(normalizeProductUrl("https://notamazon.com/dp/B07XYZ1234")).toBe("notamazon.com/dp/B07XYZ1234");
+    expect(normalizeProductUrl("https://amazon.com.evil.example/dp/B07XYZ1234")).toBe(
+      "amazon.com.evil.example/dp/B07XYZ1234",
+    );
+  });
+  it("names with accents and non-Latin letters match", () => {
+    expect(namesMatch("Café Kitchen Set", "café kitchen set")).toBe(true);
+    expect(namesMatch("Paw Patrol Fahrzeug Über", "über fahrzeug paw patrol")).toBe(true);
+    expect(namesMatch("木のおもちゃ", "木のおもちゃ")).toBe(true);
+    expect(namesMatch("Café", "Caf")).toBe(false);
+    expect(namesMatch("木のおもちゃ", "電車")).toBe(false);
+  });
   it("amazon links reduce to ASIN", () => {
     expect(normalizeProductUrl("https://www.amazon.com/Some-Name/dp/B07XYZ1234/ref=sr_1?tag=x")).toBe("amazon:B07XYZ1234");
     expect(normalizeProductUrl("https://amazon.com/gp/product/b07xyz1234")).toBe("amazon:B07XYZ1234");

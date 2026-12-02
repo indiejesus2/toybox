@@ -12,7 +12,8 @@ export function normalizeProductUrl(raw: string): string | null {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
 
   const host = parsed.hostname.toLowerCase().replace(/^(www\.|smile\.)/, "");
-  if (/^amazon\.(co\.)?[a-z]+$/.test(host)) {
+  // amazon.com, amazon.de, amazon.co.uk, amazon.com.au, …
+  if (/^amazon\.(co\.|com\.)?[a-z]+$/.test(host)) {
     for (const pattern of ASIN_PATTERNS) {
       const m = pattern.exec(parsed.pathname);
       if (m) return `amazon:${m[1].toUpperCase()}`;
@@ -24,7 +25,7 @@ export function normalizeProductUrl(raw: string): string | null {
 function tokens(name: string): string[] {
   return name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .split(/\s+/)
     .filter(Boolean);
