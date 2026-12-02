@@ -77,11 +77,20 @@ async function checkVisibility(familyId: string, visibility: InviteVisibility): 
   return ids;
 }
 
+/** Email goes out after the commit: a delivery failure is logged and never fails the action. */
+async function sendSafely(message: Parameters<typeof sendEmail>[0]): Promise<void> {
+  try {
+    await sendEmail(message);
+  } catch (error) {
+    console.error("Failed to send invite email", error);
+  }
+}
+
 async function sendInviteEmail(
   invite: { email: string; token: string; invitedByName: string },
   familyName: string,
 ): Promise<void> {
-  await sendEmail({
+  await sendSafely({
     to: invite.email,
     subject: `${invite.invitedByName} invited you to ${familyName} on Toybox`,
     text: `${invite.invitedByName} invited you to see ${familyName} on Toybox.\n\nAccept the invite: ${appUrl(`/invite/${invite.token}`)}\n\nThis link expires in ${INVITE_TTL_DAYS} days.`,
@@ -99,7 +108,7 @@ async function sendApprovalRequests(
     select: { user: { select: { email: true } } },
   });
   for (const g of guardians) {
-    await sendEmail({
+    await sendSafely({
       to: g.user.email,
       subject: `${inviterName} wants to invite ${email} to ${familyName}`,
       text: `Review it in Toybox: ${appUrl(`/families/${familyId}/members`)}`,
@@ -124,7 +133,9 @@ export async function createInvite(
   });
   if (existing) throw new ValidationError(`${existing.name} is already in this family.`);
 
-  const childIds = input.visibility ? await checkVisibility(familyId, input.visibility) : [];
+  // Guardians always see every child, so a narrowed visibility is ignored for them.
+  const visibility = input.role === "GUARDIAN" ? undefined : input.visibility;
+  const childIds = visibility ? await checkVisibility(familyId, visibility) : [];
   const needsApproval = inviteNeedsApproval(actor);
 
   const [inviter, family] = await Promise.all([
@@ -142,7 +153,7 @@ export async function createInvite(
         familyId,
         email,
         role: input.role,
-        childAccess: input.visibility?.childAccess ?? "ALL",
+        childAccess: visibility?.childAccess ?? "ALL",
         status: needsApproval ? "PENDING_APPROVAL" : "ACTIVE",
         token: randomBytes(24).toString("base64url"),
         invitedById: userId,
@@ -196,6 +207,7 @@ export async function approveInvite(
   visibility?: InviteVisibility,
 ): Promise<InviteSummary> {
   const invite = await loadForReview(userId, familyId, inviteId);
+  if (invite.role === "GUARDIAN") visibility = undefined;
   const childIds = visibility ? await checkVisibility(familyId, visibility) : null;
 
   const approved = await prisma.$transaction(async (tx) => {

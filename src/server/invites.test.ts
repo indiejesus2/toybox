@@ -138,7 +138,98 @@ describe("createInvite", () => {
   });
 });
 
+describe("createInvite follow-ups", () => {
+  it("guardian invite with SELECTED [Maya] stores one InviteChild row", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const invite = await createInvite(mom.id, familyId, {
+      email: "aunt@example.com",
+      role: "MEMBER",
+      visibility: { childAccess: "SELECTED", childIds: [childIds.Maya] },
+    });
+    const row = await prisma.invite.findUniqueOrThrow({
+      where: { id: invite.id },
+      include: { visibleChildren: true },
+    });
+    expect(row.childAccess).toBe("SELECTED");
+    expect(row.visibleChildren.map((c) => c.childId)).toEqual([childIds.Maya]);
+  });
+
+  it("a GUARDIAN invite is always ALL with no InviteChild rows", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const invite = await createInvite(mom.id, familyId, {
+      email: "co@example.com",
+      role: "GUARDIAN",
+      visibility: { childAccess: "SELECTED", childIds: [childIds.Maya] },
+    });
+    const row = await prisma.invite.findUniqueOrThrow({
+      where: { id: invite.id },
+      include: { visibleChildren: true },
+    });
+    expect(row.childAccess).toBe("ALL");
+    expect(row.visibleChildren).toHaveLength(0);
+  });
+
+  it("a failing email does not fail the invite", async () => {
+    const { mom, familyId } = await setup();
+    vi.mocked(sendEmail).mockRejectedValueOnce(new Error("smtp down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const invite = await createInvite(mom.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
+    expect(invite.status).toBe("ACTIVE");
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("a failing guardian email does not skip the other guardians", async () => {
+    const { grandma, familyId } = await setup();
+    const co = await createTestUser("Co");
+    await prisma.membership.create({ data: { familyId, userId: co.id, role: "GUARDIAN" } });
+    vi.mocked(sendEmail).mockRejectedValueOnce(new Error("smtp down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const invite = await createInvite(grandma.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
+    expect(invite.status).toBe("PENDING_APPROVAL");
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+});
+
 describe("review", () => {
+  it("approving with a child from another family is a validation error", async () => {
+    const { mom, grandma, familyId } = await setup();
+    const other = await createTestUser("Other");
+    const { childIds: otherChildren } = await createTestFamily({ guardian: other, childNames: ["Zed"] });
+    const pending = await createInvite(grandma.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
+    await expect(
+      approveInvite(mom.id, familyId, pending.id, {
+        childAccess: "SELECTED",
+        childIds: [otherChildren.Zed],
+      }),
+    ).rejects.toThrow(new ValidationError("Choose children from this family."));
+  });
+
+  it("approving a GUARDIAN invite ignores narrowed visibility", async () => {
+    const { mom, familyId, childIds } = await setup();
+    const pending = await prisma.invite.create({
+      data: {
+        familyId,
+        email: "co@example.com",
+        role: "GUARDIAN",
+        status: "PENDING_APPROVAL",
+        token: "guardian-pending-token",
+        invitedByName: "Grandma",
+      },
+    });
+    await approveInvite(mom.id, familyId, pending.id, {
+      childAccess: "SELECTED",
+      childIds: [childIds.Maya],
+    });
+    const row = await prisma.invite.findUniqueOrThrow({
+      where: { id: pending.id },
+      include: { visibleChildren: true },
+    });
+    expect(row.childAccess).toBe("ALL");
+    expect(row.visibleChildren).toHaveLength(0);
+  });
+
   it("guardian approves with narrowed visibility", async () => {
     const { mom, grandma, familyId, childIds } = await setup();
     const pending = await createInvite(grandma.id, familyId, { email: "aunt@example.com", role: "MEMBER" });
@@ -210,5 +301,21 @@ describe("listInvites", () => {
     ]);
     expect((await listInvites(grandma.id, familyId)).map((i) => i.email)).toEqual(["b@example.com"]);
     await expect(listInvites(ben.id, familyId)).rejects.toThrow(ForbiddenError);
+  });
+
+  it("an inviter sees link null for their pending invite", async () => {
+    const { grandma, familyId } = await setup();
+    await createInvite(grandma.id, familyId, { email: "b@example.com", role: "MEMBER" });
+    const [invite] = await listInvites(grandma.id, familyId);
+    expect(invite.status).toBe("PENDING_APPROVAL");
+    expect(invite.link).toBeNull();
+  });
+
+  it("a non-member gets not found from listInvites and approveInvite", async () => {
+    const { grandma, familyId } = await setup();
+    const pending = await createInvite(grandma.id, familyId, { email: "b@example.com", role: "MEMBER" });
+    const stranger = await createTestUser("Stranger");
+    await expect(listInvites(stranger.id, familyId)).rejects.toThrow(NotFoundError);
+    await expect(approveInvite(stranger.id, familyId, pending.id)).rejects.toThrow(NotFoundError);
   });
 });
