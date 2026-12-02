@@ -212,7 +212,9 @@ describe("items", () => {
 
   it("member cannot edit another member's gift, can edit own, guardian deletes anyone's", async () => {
     const s = await setup();
-    const id = await plan(s.mom.id, s.familyId, s.maya, "Puzzle");
+    const other = await createTestUser("Aunt Sue");
+    await prisma.membership.create({ data: { familyId: s.familyId, userId: other.id, role: "MEMBER", childAccess: "ALL" } });
+    const id = await plan(other.id, s.familyId, s.maya, "Puzzle");
     await expect(updateItem(s.ben.id, s.familyId, id, { name: "Hacked" })).rejects.toThrow(ForbiddenError);
     await expect(deleteItem(s.ben.id, s.familyId, id)).rejects.toThrow(ForbiddenError);
     const own = await plan(s.ben.id, s.familyId, s.maya, "Kite");
@@ -229,5 +231,35 @@ describe("items", () => {
     await expect(updateItem(s.friend.id, s.familyId, id, { name: "x" })).rejects.toThrow(NotFoundError);
     await expect(deleteItem(s.friend.id, s.familyId, id)).rejects.toThrow(NotFoundError);
     await expect(markGiven(s.friend.id, s.familyId, id)).rejects.toThrow(NotFoundError);
+  });
+
+  it("markGiven is forbidden on another member's gift and on a Has item", async () => {
+    const s = await setup();
+    const sue = await createTestUser("Aunt Sue");
+    await prisma.membership.create({ data: { familyId: s.familyId, userId: sue.id, role: "MEMBER", childAccess: "ALL" } });
+    const theirs = await plan(sue.id, s.familyId, s.maya, "Puzzle");
+    await expect(markGiven(s.ben.id, s.familyId, theirs)).rejects.toThrow(ForbiddenError);
+    const r = await addItem(s.mom.id, s.familyId, s.maya, { name: "Ball", status: "HAS" }, once);
+    if (!r.ok) throw new Error("unexpected duplicate");
+    await expect(markGiven(s.ben.id, s.familyId, r.id)).rejects.toThrow(ForbiddenError);
+  });
+
+  it("stale transitions conflict", async () => {
+    const s = await setup();
+    const id = await plan(s.ben.id, s.familyId, s.maya, "Train");
+    await markGiven(s.ben.id, s.familyId, id);
+    await expect(markGiven(s.ben.id, s.familyId, id)).rejects.toThrow(ConflictError);
+    await rejectGiven(s.mom.id, s.familyId, id);
+    await expect(rejectGiven(s.mom.id, s.familyId, id)).rejects.toThrow(ConflictError);
+  });
+
+  it("member cannot delete or edit their gift once it is confirmed", async () => {
+    const s = await setup();
+    const id = await plan(s.ben.id, s.familyId, s.maya, "Train");
+    await markGiven(s.ben.id, s.familyId, id);
+    await confirmGiven(s.mom.id, s.familyId, id);
+    await expect(deleteItem(s.ben.id, s.familyId, id)).rejects.toThrow(ForbiddenError);
+    await expect(updateItem(s.ben.id, s.familyId, id, { name: "x" })).rejects.toThrow(ForbiddenError);
+    expect(await prisma.item.count({ where: { id } })).toBe(1);
   });
 });

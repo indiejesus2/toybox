@@ -14,6 +14,7 @@ import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
 
+/** Full item fields. `updateItem` replaces all of them: omitted optional fields become null. */
 export interface ItemInput {
   name: unknown;
   note?: unknown;
@@ -182,6 +183,7 @@ export async function addItem(
   return { ok: true, id: created.id };
 }
 
+/** Replaces all item fields; omitted optional fields (note, category, url) become null. */
 export async function updateItem(userId: string, familyId: string, itemId: string, input: ItemInput): Promise<void> {
   const actor = await getActor(userId, familyId);
   const item = await loadVisibleItem(actor, familyId, itemId);
@@ -189,14 +191,22 @@ export async function updateItem(userId: string, familyId: string, itemId: strin
   const fields = cleanItemInput(input);
   // Conditional on status so an edit cannot slip past a concurrent state change.
   const { count } = await prisma.item.updateMany({ where: { id: itemId, status: item.status }, data: fields });
-  if (count === 0) throw new ConflictError("This gift was already updated by someone else.");
+  if (count === 0) await throwStale(itemId);
 }
 
 export async function deleteItem(userId: string, familyId: string, itemId: string): Promise<void> {
   const actor = await getActor(userId, familyId);
   const item = await loadVisibleItem(actor, familyId, itemId);
   if (!canEditItem(actor, item)) throw new ForbiddenError();
-  await prisma.item.deleteMany({ where: { id: itemId } });
+  const { count } = await prisma.item.deleteMany({ where: { id: itemId, status: item.status } });
+  if (count === 0) await throwStale(itemId);
+}
+
+/** A conditional write matched nothing: the item is gone (NotFound) or changed underneath us (Conflict). */
+async function throwStale(itemId: string): Promise<never> {
+  const stillThere = await prisma.item.count({ where: { id: itemId } });
+  if (stillThere === 0) throw new NotFoundError();
+  throw new ConflictError("This gift was already updated by someone else.");
 }
 
 /**
@@ -221,11 +231,7 @@ async function transition(
     where: { id: itemId, status: from },
     data: { status: to, ...extra },
   });
-  if (count === 0) {
-    const stillThere = await prisma.item.count({ where: { id: itemId } });
-    if (stillThere === 0) throw new NotFoundError();
-    throw new ConflictError("This gift was already updated by someone else.");
-  }
+  if (count === 0) await throwStale(itemId);
 }
 
 export async function markGiven(userId: string, familyId: string, itemId: string): Promise<void> {
