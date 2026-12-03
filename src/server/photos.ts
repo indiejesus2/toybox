@@ -120,10 +120,10 @@ export async function removeItemPhoto(userId: string, familyId: string, itemId: 
 }
 
 /**
- * The only way a photo's bytes leave the server. NotFoundError unless the user is a member of the
- * photo's family and can see its child: the same answer for "no such photo" and "not yours".
+ * Checks that the user may see a photo: a member of the photo's family who can see its child.
+ * NotFoundError otherwise: the same answer for "no such photo" and "not yours".
  */
-export async function openPhoto(userId: string, photoId: string): Promise<ReadableStream<Uint8Array>> {
+export async function authorizePhoto(userId: string, photoId: string): Promise<{ pathname: string }> {
   const photo = await prisma.photo.findUnique({
     where: { id: photoId },
     select: { familyId: true, childId: true, pathname: true },
@@ -131,7 +131,17 @@ export async function openPhoto(userId: string, photoId: string): Promise<Readab
   if (!photo) throw new NotFoundError();
   const actor = await getActor(userId, photo.familyId);
   if (!canViewChild(actor, photo.childId)) throw new NotFoundError();
+  return { pathname: photo.pathname };
+}
+
+/** Reads an authorized photo's stored file; NotFoundError if the file is gone. */
+export async function readAuthorizedPhoto(photo: { pathname: string }): Promise<ReadableStream<Uint8Array>> {
   const stream = await readPhoto(photo.pathname);
   if (!stream) throw new NotFoundError();
   return stream;
+}
+
+/** The only way a photo's bytes leave the server: authorizePhoto, then the stored file. */
+export async function openPhoto(userId: string, photoId: string): Promise<ReadableStream<Uint8Array>> {
+  return readAuthorizedPhoto(await authorizePhoto(userId, photoId));
 }

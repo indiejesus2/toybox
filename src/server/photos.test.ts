@@ -8,7 +8,7 @@ import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getFamilyView } from "@/server/families";
 import { addItem, deleteItem, getChildView } from "@/server/items";
-import { openPhoto, removeChildPhoto, removeItemPhoto, setChildPhoto, setItemPhoto } from "@/server/photos";
+import { authorizePhoto, openPhoto, removeChildPhoto, removeItemPhoto, setChildPhoto, setItemPhoto } from "@/server/photos";
 import { createTestFamily, createTestUser } from "@/test/factories";
 import { resetDb } from "@/test/setup-db";
 
@@ -111,6 +111,16 @@ describe("photos", () => {
     const { photoId } = await setChildPhoto(s.mom.id, s.familyId, s.maya, await image());
     await rm(fileFor(s.familyId, photoId));
     await expect(openPhoto(s.mom.id, photoId)).rejects.toThrow(NotFoundError);
+  });
+
+  it("authorizePhoto checks access without touching the stored file", async () => {
+    const s = await setup();
+    const { photoId } = await setChildPhoto(s.mom.id, s.familyId, s.leo, await image());
+    await rm(fileFor(s.familyId, photoId));
+    await expect(authorizePhoto(s.ben.id, photoId)).resolves.toEqual({ pathname: `photos/${s.familyId}/${photoId}.webp` });
+    await expect(authorizePhoto(s.friend.id, photoId)).rejects.toThrow(NotFoundError);
+    await expect(authorizePhoto(s.outsider.id, photoId)).rejects.toThrow(NotFoundError);
+    await expect(authorizePhoto(s.ben.id, "missing")).rejects.toThrow(NotFoundError);
   });
 
   it("replacing deletes the old row and stored file", async () => {
