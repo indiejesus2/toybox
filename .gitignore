@@ -46,3 +46,5 @@ next-env.d.ts
 
 # local photo storage (dev)
 /.data/
+.prisma-composer/
+.alchemy/
