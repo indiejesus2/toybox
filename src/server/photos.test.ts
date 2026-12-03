@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getFamilyView } from "@/server/families";
 import { addItem, deleteItem, getChildView } from "@/server/items";
 import { openPhoto, removeChildPhoto, removeItemPhoto, setChildPhoto, setItemPhoto } from "@/server/photos";
@@ -14,10 +14,12 @@ import { resetDb } from "@/test/setup-db";
 
 vi.mock("@/server/email", () => ({ sendEmail: vi.fn(async () => {}) }));
 
+type Tx = typeof prisma;
 const dirs: string[] = [];
 let dir: string;
 
 beforeEach(async () => {
+  vi.restoreAllMocks();
   await resetDb();
   dir = await mkdtemp(path.join(tmpdir(), "toybox-photos-svc-"));
   dirs.push(dir);
@@ -149,5 +151,59 @@ describe("photos", () => {
     expect(view.children.find((c) => c.id === s.leo)?.photoId).toBeNull();
     const items = await getChildView(s.mom.id, s.familyId, s.maya);
     expect(items.planned[0].photoId).toBe(item.photoId);
+  });
+
+  it("a concurrent first-time set leaves no orphan: the loser gets ConflictError", async () => {
+    const s = await setup();
+    const real = prisma.$transaction.bind(prisma) as unknown as (fn: (tx: Tx) => Promise<unknown>) => Promise<unknown>;
+    // Right after the transaction reads "no photo yet", a rival request sets one (inside the same tx, so it is deterministic).
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce(((fn: (tx: Tx) => Promise<unknown>) =>
+      real((tx) => {
+        const child = new Proxy(tx.child, {
+          get: (target, prop) =>
+            prop === "findUnique"
+              ? async (args: Parameters<Tx["child"]["findUnique"]>[0]) => {
+                  const result = await target.findUnique(args);
+                  const rival = await tx.photo.create({
+                    data: { id: "rival", familyId: s.familyId, childId: s.maya, pathname: `photos/${s.familyId}/rival.webp`, width: 1, height: 1 },
+                  });
+                  await target.update({ where: { id: s.maya }, data: { photoId: rival.id } });
+                  return result;
+                }
+              : Reflect.get(target, prop),
+        });
+        return fn(new Proxy(tx, { get: (t, prop) => (prop === "child" ? child : Reflect.get(t, prop)) }));
+      })) as never);
+    await expect(setChildPhoto(s.mom.id, s.familyId, s.maya, await image())).rejects.toThrow(ConflictError);
+    expect(await readdir(path.join(dir, "photos", s.familyId))).toEqual([]);
+  });
+
+  it("a failing database step removes the newly stored file", async () => {
+    const s = await setup();
+    vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("db down"));
+    await expect(setChildPhoto(s.mom.id, s.familyId, s.maya, await image())).rejects.toThrow("db down");
+    expect(await readdir(path.join(dir, "photos", s.familyId))).toEqual([]);
+    expect(await prisma.photo.count()).toBe(0);
+  });
+
+  it("a member narrowed away from the child can no longer open its photo", async () => {
+    const s = await setup();
+    const { photoId } = await setChildPhoto(s.mom.id, s.familyId, s.leo, await image());
+    const membership = await prisma.membership.findFirstOrThrow({ where: { userId: s.ben.id } });
+    await prisma.membership.update({
+      where: { id: membership.id },
+      data: { childAccess: "SELECTED", visibleChildren: { create: [{ childId: s.maya }] } },
+    });
+    await expect(openPhoto(s.ben.id, photoId)).rejects.toThrow(NotFoundError);
+  });
+
+  it("another family's child or item id with your own familyId -> NotFoundError", async () => {
+    const s = await setup();
+    const other = await createTestUser("Other");
+    const o = await createTestFamily({ guardian: other, childNames: ["Zed"] });
+    const theirItem = await plan(other.id, o.familyId, o.childIds.Zed, "Ball");
+    await expect(setChildPhoto(s.mom.id, s.familyId, o.childIds.Zed, await image())).rejects.toThrow(NotFoundError);
+    await expect(setItemPhoto(s.mom.id, s.familyId, theirItem, await image())).rejects.toThrow(NotFoundError);
+    expect(await prisma.photo.count()).toBe(0);
   });
 });

@@ -206,9 +206,17 @@ export async function deleteItem(userId: string, familyId: string, itemId: strin
   const actor = await getActor(userId, familyId);
   const item = await loadVisibleItem(actor, familyId, itemId);
   if (!canEditItem(actor, item)) throw new ForbiddenError();
-  const { count } = await prisma.item.deleteMany({ where: { id: itemId, status: item.status } });
+  const { count } = await prisma.item.deleteMany({
+    where: { id: itemId, status: item.status, photoId: item.photoId },
+  });
   if (count === 0) await throwStale(itemId);
-  if (item.photoId) await discardPhoto(item.photoId);
+  if (item.photoId) {
+    try {
+      await discardPhoto(item.photoId);
+    } catch (err) {
+      console.error(`Could not clean up photo ${item.photoId}`, err); // the item is already deleted
+    }
+  }
 }
 
 /** A conditional write matched nothing: the item is gone (NotFound) or changed underneath us (Conflict). */

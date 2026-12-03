@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { canEditItem, canManageChildren, canViewChild } from "@/domain/permissions";
 import { prisma } from "@/server/db";
-import { ForbiddenError, NotFoundError } from "@/server/errors";
+import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
 import { processPhoto } from "@/server/photo-processing";
 import { deletePhoto, readPhoto, storePhoto } from "@/server/photo-storage";
@@ -48,8 +48,13 @@ async function replacePhoto(owner: Owner, familyId: string, childId: string, fil
       await tx.photo.create({
         data: { id: photoId, familyId, childId, pathname, width: processed.width, height: processed.height },
       });
-      if (owner.kind === "child") await tx.child.update({ where: { id: owner.id }, data: { photoId } });
-      else await tx.item.update({ where: { id: owner.id }, data: { photoId } });
+      // Conditional on the photo we read, so a concurrent set cannot leave an orphaned row and file.
+      const where = { id: owner.id, photoId: current.photo?.id ?? null };
+      const { count } =
+        owner.kind === "child"
+          ? await tx.child.updateMany({ where, data: { photoId } })
+          : await tx.item.updateMany({ where, data: { photoId } });
+      if (count === 0) throw new ConflictError("This photo was just changed by someone else. Try again.");
       if (current.photo) await tx.photo.delete({ where: { id: current.photo.id } });
       return current.photo?.pathname ?? null;
     });
