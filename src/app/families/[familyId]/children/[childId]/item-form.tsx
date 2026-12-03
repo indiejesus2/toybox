@@ -3,7 +3,9 @@
 import { startTransition, useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ActionResult } from "@/server/action-errors";
 import { ActionError, buttonClass, type FormAction } from "@/components/action-form";
-import { Field } from "@/components/auth-ui";
+import { Field, FormMessage } from "@/components/auth-ui";
+import { PhotoField } from "@/components/photo-field";
+import { PhotoThumbnail, photoUrl } from "@/components/photo-thumbnail";
 import { CATEGORY_LABELS } from "@/lib/item-categories";
 
 export interface EditableFields {
@@ -11,6 +13,7 @@ export interface EditableFields {
   url: string | null;
   category: string | null;
   note: string | null;
+  photoId: string | null;
 }
 
 /** Guardians often add several things of the same kind in a row, so Has/Planned stays selected. */
@@ -25,19 +28,22 @@ const inputClass = "min-h-11 rounded-lg border border-current/30 bg-white px-3 t
 
 /**
  * Add mode (no `item`): guardians choose "Already has" or "Planning to give"; everyone else plans.
- * Edit mode: every field is submitted, because updateItem replaces them all.
+ * Edit mode: every field is submitted, because updateItem replaces them all. A photo is optional in
+ * both; in edit mode an existing photo can also be removed straight away.
  */
 export function ItemForm({
   action,
   childName,
   isGuardian = false,
   item,
+  removePhotoAction,
   onDone,
 }: {
   action: FormAction;
   childName: string;
   isGuardian?: boolean;
   item?: EditableFields;
+  removePhotoAction?: FormAction;
   onDone?: () => void;
 }) {
   const editing = item !== undefined;
@@ -55,6 +61,15 @@ export function ItemForm({
     null,
   );
 
+  const [removeState, removePhoto, removing] = useActionState<ActionResult<unknown> | null, FormData>(
+    async (prev, formData) => (removePhotoAction ? removePhotoAction(prev, formData) : null),
+    null,
+  );
+
+  const photoError =
+    state?.ok && state.data && typeof state.data === "object" && "photoError" in state.data
+      ? (state.data.photoError as string | undefined)
+      : undefined;
   const duplicates = state && !state.ok && "duplicates" in state && state !== dismissed ? state.duplicates : null;
 
   // Submitting manually keeps the typed values on screen when the server says no.
@@ -137,7 +152,28 @@ export function ItemForm({
         <textarea name="note" rows={3} maxLength={1000} defaultValue={item?.note ?? ""} className={`${inputClass} py-2`} />
       </label>
 
+      <PhotoField
+        hasPhoto={Boolean(item?.photoId)}
+        current={item?.photoId && <PhotoThumbnail src={photoUrl(item.photoId)} alt={item.name} />}
+        pending={pending}
+      >
+        {item?.photoId && removePhotoAction && (
+          <button
+            type="button"
+            disabled={removing || pending}
+            className={buttonClass("danger")}
+            onClick={() => {
+              if (window.confirm(`Remove the photo of “${item.name}”?`)) startTransition(() => removePhoto(new FormData()));
+            }}
+          >
+            {removing ? "Removing…" : "Remove photo"}
+          </button>
+        )}
+      </PhotoField>
+      <ActionError state={removeState} />
+
       <ActionError state={state} />
+      {photoError && <FormMessage>Added without the photo. {photoError}</FormMessage>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={pending} className={buttonClass("primary")}>
           {pending ? "Saving…" : editing ? "Save changes" : "Add"}
@@ -166,18 +202,28 @@ export function EditableItem({
   item,
   childName,
   updateAction,
+  removePhotoAction,
   actions,
   children,
 }: {
   item: EditableFields;
   childName: string;
   updateAction: FormAction;
+  removePhotoAction: FormAction;
   actions: ReactNode;
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   if (editing) {
-    return <ItemForm action={updateAction} childName={childName} item={item} onDone={() => setEditing(false)} />;
+    return (
+      <ItemForm
+        action={updateAction}
+        childName={childName}
+        item={item}
+        removePhotoAction={removePhotoAction}
+        onDone={() => setEditing(false)}
+      />
+    );
   }
   return (
     <>

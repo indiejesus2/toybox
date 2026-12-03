@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { MAX_PHOTO_BYTES, processPhoto } from "@/server/photo-processing";
+import { MAX_PHOTO_BYTES } from "@/domain/photos";
+import { processPhoto } from "@/server/photo-processing";
 
 const MESSAGE = "Photos must be JPEG, PNG, WebP or HEIC, up to 10 MB.";
 

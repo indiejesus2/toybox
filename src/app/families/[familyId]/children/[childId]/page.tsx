@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
+import { PhotoThumbnail, photoUrl } from "@/components/photo-thumbnail";
 import { orNotFound } from "@/server/action-errors";
 import { getChildView, type ItemView } from "@/server/items";
 import { requireUser } from "@/server/session";
@@ -11,6 +12,7 @@ import {
   deleteItemAction,
   markGivenAction,
   rejectGivenAction,
+  removeItemPhotoAction,
   updateItemAction,
 } from "./actions";
 import { EditableItem, ItemForm } from "./item-form";
@@ -79,37 +81,40 @@ function ItemSection({ title, empty, children }: { title: string; empty: string;
 function ItemCard({ item, familyId, childName }: { item: ItemView; familyId: string; childName: string }) {
   const bound = [familyId, item.childId, item.id] as const;
   const details = (
-    <div className="flex flex-col gap-1">
-      <p className="flex flex-wrap items-center gap-2">
-        <span className="text-lg font-semibold">{item.name}</span>
-        {item.category && (
-          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-sm text-stone-700">
-            {CATEGORY_LABELS[item.category]}
-          </span>
-        )}
-        {item.status === "GIVEN_PENDING" && (
-          <span className="rounded-full bg-amber-200 px-2 py-0.5 text-sm font-medium text-amber-950">
-            Awaiting confirmation
-          </span>
-        )}
-      </p>
-      {item.fromName && (
-        <p className="text-stone-700">
-          from {item.fromName}
-          {item.fromFormer && " (former member)"}
+    <div className="flex items-start gap-3">
+      {item.photoId && <PhotoThumbnail src={photoUrl(item.photoId)} alt={item.name} />}
+      <div className="flex min-w-0 flex-col gap-1">
+        <p className="flex flex-wrap items-center gap-2">
+          <span className="text-lg font-semibold">{item.name}</span>
+          {item.category && (
+            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-sm text-stone-700">
+              {CATEGORY_LABELS[item.category]}
+            </span>
+          )}
+          {item.status === "GIVEN_PENDING" && (
+            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-sm font-medium text-amber-950">
+              Awaiting confirmation
+            </span>
+          )}
         </p>
-      )}
-      {item.note && <p className="whitespace-pre-line break-words">{item.note}</p>}
-      {item.url && (
-        <a
-          href={item.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex min-h-11 w-fit items-center text-amber-800 underline"
-        >
-          View link
-        </a>
-      )}
+        {item.fromName && (
+          <p className="text-stone-700">
+            from {item.fromName}
+            {item.fromFormer && " (former member)"}
+          </p>
+        )}
+        {item.note && <p className="whitespace-pre-line break-words">{item.note}</p>}
+        {item.url && (
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-h-11 w-fit items-center text-amber-800 underline"
+          >
+            View link
+          </a>
+        )}
+      </div>
     </div>
   );
 
@@ -142,9 +147,10 @@ function ItemCard({ item, familyId, childName }: { item: ItemView; familyId: str
     <li className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-white p-4 shadow-sm">
       {item.canEdit ? (
         <EditableItem
-          item={{ name: item.name, url: item.url, category: item.category, note: item.note }}
+          item={{ name: item.name, url: item.url, category: item.category, note: item.note, photoId: item.photoId }}
           childName={childName}
           updateAction={updateItemAction.bind(null, ...bound)}
+          removePhotoAction={removeItemPhotoAction.bind(null, ...bound)}
           actions={actions}
         >
           {details}

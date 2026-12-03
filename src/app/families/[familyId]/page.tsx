@@ -2,13 +2,15 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { ActionForm } from "@/components/action-form";
 import { Field } from "@/components/auth-ui";
+import { PhotoUploadForm } from "@/components/photo-field";
+import { PhotoThumbnail, photoUrl } from "@/components/photo-thumbnail";
 import { canReviewInvites } from "@/domain/membership";
 import { getFamilyView } from "@/server/families";
 import { listInvites } from "@/server/invites";
 import { listPendingConfirmations } from "@/server/items";
 import { requireUser } from "@/server/session";
 import { orNotFound } from "@/server/action-errors";
-import { addChildAction } from "./actions";
+import { addChildAction, removeChildPhotoAction, setChildPhotoAction } from "./actions";
 import { confirmGivenAction, rejectGivenAction } from "./children/[childId]/actions";
 
 export default function FamilyPage({ params }: PageProps<"/families/[familyId]">) {
@@ -109,12 +111,13 @@ async function Family({ params }: { params: Promise<{ familyId: string }> }) {
             {children.map((child) => {
               const age = child.birthday ? describeAge(child.birthday, today) : null;
               return (
-                <li key={child.id}>
+                <li key={child.id} className="flex flex-col gap-2">
                   <Link
                     href={`/families/${familyId}/children/${child.id}`}
-                    className="flex min-h-16 items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white px-4 py-3 shadow-sm"
+                    className="flex min-h-16 items-center gap-3 rounded-xl border border-amber-200 bg-white px-4 py-3 shadow-sm"
                   >
-                    <span className="flex flex-col">
+                    {child.photoId && <PhotoThumbnail src={photoUrl(child.photoId)} alt={child.name} />}
+                    <span className="flex flex-1 flex-col">
                       <span className="text-lg font-semibold">
                         {child.name}
                         {age && <span className="font-normal text-stone-600"> · {age}</span>}
@@ -127,6 +130,26 @@ async function Family({ params }: { params: Promise<{ familyId: string }> }) {
                       ›
                     </span>
                   </Link>
+                  {isGuardian && (
+                    <div className="flex flex-wrap items-start gap-2">
+                      <PhotoUploadForm
+                        action={setChildPhotoAction.bind(null, familyId, child.id)}
+                        hasPhoto={child.photoId !== null}
+                        ariaLabel={`${child.photoId ? "Change" : "Add"} photo of ${child.name}`}
+                      />
+                      {child.photoId && (
+                        <ActionForm
+                          action={removeChildPhotoAction.bind(null, familyId, child.id)}
+                          submitLabel="Remove photo"
+                          ariaLabel={`Remove photo of ${child.name}`}
+                          pendingLabel="Removing…"
+                          variant="danger"
+                          confirmMessage={`Remove the photo of ${child.name}?`}
+                          className="flex flex-col gap-1"
+                        />
+                      )}
+                    </div>
+                  )}
                 </li>
               );
             })}

@@ -1,13 +1,11 @@
 import "server-only";
 import sharp from "sharp";
+import { MAX_PHOTO_BYTES, MAX_PHOTO_SIDE as MAX_SIDE, PHOTO_MESSAGE as MESSAGE } from "@/domain/photos";
 import { ValidationError } from "@/server/errors";
 
-export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const MAX_SIDE = 1600;
 const WEBP_QUALITY = 80;
 /** Rejects decompression bombs: a tiny file that expands to a huge image. */
 const MAX_INPUT_PIXELS = 50_000_000;
-const MESSAGE = "Photos must be JPEG, PNG, WebP or HEIC, up to 10 MB.";
 
 /**
  * Turns an uploaded photo into a private-safe WebP: orientation applied, longest side <= 1600px,
