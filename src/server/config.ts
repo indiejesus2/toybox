@@ -30,3 +30,17 @@ export function appUrl(path: string): string {
 
 /** Real email only when a Resend key is set; otherwise messages are logged (development). */
 export const emailMode = (): "resend" | "console" => (process.env.RESEND_API_KEY?.trim() ? "resend" : "console");
+
+/** Settings a deployed app cannot run without. */
+export const PRODUCTION_SETTINGS = [
+  "BETTER_AUTH_URL",
+  "BETTER_AUTH_SECRET",
+  "RESEND_API_KEY",
+  "EMAIL_FROM",
+  "BLOB_READ_WRITE_TOKEN",
+] as const;
+
+/** Throws `Missing required setting: NAME` for the first missing one. A no-op outside production and during `next build`. */
+export function checkProductionSettings(): void {
+  for (const name of PRODUCTION_SETTINGS) requiredInProduction(name);
+}

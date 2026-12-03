@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appUrl, emailMode, requiredInProduction } from "@/server/config";
+import { appUrl, checkProductionSettings, emailMode, PRODUCTION_SETTINGS, requiredInProduction } from "@/server/config";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -41,5 +41,32 @@ describe("config", () => {
   it("resend mode when RESEND_API_KEY is set", () => {
     vi.stubEnv("RESEND_API_KEY", "re_test");
     expect(emailMode()).toBe("resend");
+  });
+
+  describe("checkProductionSettings", () => {
+    function setAll() {
+      vi.stubEnv("NODE_ENV", "production");
+      for (const name of PRODUCTION_SETTINGS) vi.stubEnv(name, "x");
+    }
+
+    it("passes when all five are set", () => {
+      setAll();
+      expect(() => checkProductionSettings()).not.toThrow();
+    });
+
+    it.each(PRODUCTION_SETTINGS)("throws when %s is missing", (name) => {
+      setAll();
+      vi.stubEnv(name, "");
+      expect(() => checkProductionSettings()).toThrow(`Missing required setting: ${name}`);
+    });
+
+    it("does nothing outside production or during next build", () => {
+      vi.stubEnv("NODE_ENV", "development");
+      for (const name of PRODUCTION_SETTINGS) vi.stubEnv(name, "");
+      expect(() => checkProductionSettings()).not.toThrow();
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("NEXT_PHASE", "phase-production-build");
+      expect(() => checkProductionSettings()).not.toThrow();
+    });
   });
 });

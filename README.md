@@ -59,10 +59,16 @@ Next.js 16 (App Router, `cacheComponents`), Prisma 7 on Postgres, Better Auth, V
    npm run dev
    ```
 
-## Email in this phase
+## Email in development
 
-There is no email provider yet. Verification and password-reset emails are printed to the dev
-server console (look for `[email] to=…`); open the link from there.
+With `RESEND_API_KEY` empty, emails are printed to the dev server console (look for `[email] to=…`);
+open the link from there. Photos are stored under `.data/` when `BLOB_READ_WRITE_TOKEN` is empty.
+
+## Deploying
+
+See [docs/deploy.md](docs/deploy.md). In production these must all be set, or the app refuses to
+start with `Missing required setting: NAME`: `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`,
+`RESEND_API_KEY`, `EMAIL_FROM`, `BLOB_READ_WRITE_TOKEN` (plus `DATABASE_URL`).
 
 ## Checks
 
