@@ -1,5 +1,5 @@
+import { ItemCategory } from "@/generated/prisma/client";
 import type { Actor, ItemStatus } from "@/domain/permissions";
-import { ITEM_CATEGORIES, type ItemCategory } from "@/domain/permissions";
 import {
   canAddHasItem,
   canConfirmGiven,
@@ -10,8 +10,7 @@ import {
 } from "@/domain/permissions";
 import { describeDuplicate, findDuplicates } from "@/domain/duplicates";
 import { cleanOptionalText, cleanText, cleanUrl, ValidationError } from "@/domain/validation";
-import { and } from "@prisma/orm-postgres/orm-client";
-import { db } from "@/server/db";
+import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
 import { notifyGiftGiven } from "@/server/notifications";
@@ -54,7 +53,7 @@ interface CleanFields {
 
 function cleanCategory(value: unknown): ItemCategory | null {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value === "string" && (ITEM_CATEGORIES as readonly string[]).includes(value)) {
+  if (typeof value === "string" && (Object.values(ItemCategory) as string[]).includes(value)) {
     return value as ItemCategory;
   }
   throw new ValidationError("Category is not valid");
@@ -102,19 +101,23 @@ function toView(actor: Actor, row: ItemRow): ItemView {
   };
 }
 
+const ORDER = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+
 async function loadVisibleChild(actor: Actor, familyId: string, childId: string) {
-  const child = await db()
-    .orm.public.Child.select("id", "name", "familyId")
-    .first({ id: childId });
+  const child = await prisma.child.findUnique({
+    where: { id: childId },
+    select: { id: true, name: true, familyId: true },
+  });
   if (!child || child.familyId !== familyId || !canViewChild(actor, child.id)) throw new NotFoundError();
   return child;
 }
 
 async function loadVisibleItem(actor: Actor, familyId: string, itemId: string) {
-  const item = await db()
-    .orm.public.Item.include("child", (c) => c.select("familyId"))
-    .first({ id: itemId });
-  if (!item || item.child?.familyId !== familyId || !canViewChild(actor, item.childId)) throw new NotFoundError();
+  const item = await prisma.item.findUnique({
+    where: { id: itemId },
+    include: { child: { select: { familyId: true } } },
+  });
+  if (!item || item.child.familyId !== familyId || !canViewChild(actor, item.childId)) throw new NotFoundError();
   return item;
 }
 
@@ -125,10 +128,7 @@ export async function getChildView(
 ): Promise<{ child: { id: string; name: string }; actor: Actor; has: ItemView[]; planned: ItemView[] }> {
   const actor = await getActor(userId, familyId);
   const child = await loadVisibleChild(actor, familyId, childId);
-  const rows = await db()
-    .orm.public.Item.where({ childId })
-    .orderBy([(i) => i.createdAt.asc(), (i) => i.id.asc()])
-    .all();
+  const rows = await prisma.item.findMany({ where: { childId }, orderBy: ORDER });
   const views = rows.map((r) => toView(actor, r));
   return {
     child: { id: child.id, name: child.name },
@@ -152,15 +152,22 @@ export async function addItem(
   const fields = cleanItemInput(input);
 
   if (!opts.confirmDuplicate) {
-    const existing = await db()
-      .orm.public.Item.where((i) => i.child.some((c) => c.familyId.eq(familyId)))
-      .select("id", "childId", "name", "urlKey", "status", "fromName")
-      .include("child", (c) => c.select("name"))
-      .orderBy([(i) => i.createdAt.asc(), (i) => i.id.asc()])
-      .all();
+    const existing = await prisma.item.findMany({
+      where: { child: { familyId } },
+      select: {
+        id: true,
+        childId: true,
+        name: true,
+        urlKey: true,
+        status: true,
+        fromName: true,
+        child: { select: { name: true } },
+      },
+      orderBy: ORDER,
+    });
     const matches = findDuplicates(
       { childId, name: fields.name, urlKey: fields.urlKey },
-      existing.map(({ child, ...item }) => ({ ...item, childName: child!.name })),
+      existing.map(({ child, ...item }) => ({ ...item, childName: child.name })),
       (id) => canViewChild(actor, id),
     );
     if (matches.length > 0) return { ok: false, duplicates: matches.map(describeDuplicate) };
@@ -168,18 +175,19 @@ export async function addItem(
 
   let fromName: string | null = null;
   if (input.status === "PLANNED") {
-    const user = await db().orm.public.User.select("name").first({ id: userId });
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
     fromName = user?.name ?? null;
   }
-  const created = await db()
-    .orm.public.Item.select("id")
-    .create({
+  const created = await prisma.item.create({
+    data: {
       childId,
       ...fields,
       status: input.status,
       fromUserId: input.status === "PLANNED" ? userId : null,
       fromName,
-    });
+    },
+    select: { id: true },
+  });
   return { ok: true, id: created.id };
 }
 
@@ -190,9 +198,7 @@ export async function updateItem(userId: string, familyId: string, itemId: strin
   if (!canEditItem(actor, item)) throw new ForbiddenError();
   const fields = cleanItemInput(input);
   // Conditional on status so an edit cannot slip past a concurrent state change.
-  const count = await db()
-    .orm.public.Item.where((i) => and(i.id.eq(itemId), i.status.eq(item.status)))
-    .updateAndCount(fields);
+  const { count } = await prisma.item.updateMany({ where: { id: itemId, status: item.status }, data: fields });
   if (count === 0) await throwStale(itemId);
 }
 
@@ -200,9 +206,9 @@ export async function deleteItem(userId: string, familyId: string, itemId: strin
   const actor = await getActor(userId, familyId);
   const item = await loadVisibleItem(actor, familyId, itemId);
   if (!canEditItem(actor, item)) throw new ForbiddenError();
-  const count = await db()
-    .orm.public.Item.where((i) => and(i.id.eq(itemId), i.status.eq(item.status), i.photoId.eq(item.photoId)))
-    .deleteAndCount();
+  const { count } = await prisma.item.deleteMany({
+    where: { id: itemId, status: item.status, photoId: item.photoId },
+  });
   if (count === 0) await throwStale(itemId);
   if (item.photoId) {
     try {
@@ -215,10 +221,8 @@ export async function deleteItem(userId: string, familyId: string, itemId: strin
 
 /** A conditional write matched nothing: the item is gone (NotFound) or changed underneath us (Conflict). */
 async function throwStale(itemId: string): Promise<never> {
-  const r = await db()
-    .orm.public.Item.where({ id: itemId })
-    .aggregate((a) => ({ n: a.count() }));
-  if (r.n === 0) throw new NotFoundError();
+  const stillThere = await prisma.item.count({ where: { id: itemId } });
+  if (stillThere === 0) throw new NotFoundError();
   throw new ConflictError("This item was just changed by someone else. Refresh to see the latest.");
 }
 
@@ -240,9 +244,10 @@ async function transition(
   if (!allowed(actor, { childId: item.childId, status: from, fromUserId: item.fromUserId })) {
     throw new ForbiddenError();
   }
-  const count = await db()
-    .orm.public.Item.where((i) => and(i.id.eq(itemId), i.status.eq(from)))
-    .updateAndCount({ status: to, ...extra });
+  const { count } = await prisma.item.updateMany({
+    where: { id: itemId, status: from },
+    data: { status: to, ...extra },
+  });
   if (count === 0) await throwStale(itemId);
 }
 
@@ -265,12 +270,12 @@ export async function listPendingConfirmations(
 ): Promise<Array<ItemView & { childName: string }>> {
   const actor = await getActor(userId, familyId);
   if (actor.role !== "GUARDIAN") return [];
-  const rows = await db()
-    .orm.public.Item.where((i) => and(i.status.eq("GIVEN_PENDING"), i.child.some((c) => c.familyId.eq(familyId))))
-    .include("child", (c) => c.select("name"))
-    .orderBy([(i) => i.createdAt.asc(), (i) => i.id.asc()])
-    .all();
+  const rows = await prisma.item.findMany({
+    where: { status: "GIVEN_PENDING", child: { familyId } },
+    include: { child: { select: { name: true } } },
+    orderBy: ORDER,
+  });
   return rows
     .filter((r) => canViewChild(actor, r.childId))
-    .map(({ child, ...row }) => ({ ...toView(actor, row), childName: child!.name }));
+    .map(({ child, ...row }) => ({ ...toView(actor, row), childName: child.name }));
 }

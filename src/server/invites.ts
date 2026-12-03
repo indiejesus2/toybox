@@ -1,6 +1,6 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { and, or } from "@prisma/orm-postgres/orm-client";
+import type { Prisma } from "@/generated/prisma/client";
 import { INVITE_TTL_DAYS, cleanEmail, inviteState, maskEmail } from "@/domain/invites";
 import type { InviteState, InviteStatus } from "@/domain/invites";
 import {
@@ -10,7 +10,7 @@ import {
   inviteNeedsApproval,
 } from "@/domain/membership";
 import type { ChildAccess, Role } from "@/domain/permissions";
-import { db } from "@/server/db";
+import { prisma } from "@/server/db";
 import { sendEmail } from "@/server/email";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import { getActor } from "@/server/families";
@@ -19,7 +19,6 @@ import { appUrl } from "@/server/app-url";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LIST_WINDOW_DAYS = 30;
 const CONFLICT_MESSAGE = "This invite was just changed by someone else. Refresh to see the latest.";
-const OPEN_STATUSES = ["PENDING_APPROVAL", "ACTIVE"] as const;
 
 export interface InviteVisibility {
   childAccess: ChildAccess;
@@ -74,11 +73,8 @@ function expiryFromNow(): Date {
 export async function checkVisibility(familyId: string, visibility: InviteVisibility): Promise<string[]> {
   if (visibility.childAccess === "ALL") return [];
   const ids = [...new Set(visibility.childIds)];
-  if (ids.length === 0) return ids;
-  const r = await db()
-    .orm.public.Child.where((c) => and(c.familyId.eq(familyId), c.id.in(ids)))
-    .aggregate((a) => ({ n: a.count() }));
-  if (r.n !== ids.length) throw new ValidationError("Choose children from this family.");
+  const found = await prisma.child.count({ where: { familyId, id: { in: ids } } });
+  if (found !== ids.length) throw new ValidationError("Choose children from this family.");
   return ids;
 }
 
@@ -108,13 +104,13 @@ async function sendApprovalRequests(
   inviterName: string,
   email: string,
 ): Promise<void> {
-  const guardians = await db()
-    .orm.public.Membership.where({ familyId, role: "GUARDIAN" })
-    .include("user", (u) => u.select("email"))
-    .all();
+  const guardians = await prisma.membership.findMany({
+    where: { familyId, role: "GUARDIAN" },
+    select: { user: { select: { email: true } } },
+  });
   for (const g of guardians) {
     await sendSafely({
-      to: g.user!.email,
+      to: g.user.email,
       subject: `${inviterName} wants to invite ${email} to ${familyName}`,
       text: `Review it in Toybox: ${appUrl(`/families/${familyId}/members`)}`,
     });
@@ -131,12 +127,11 @@ export async function createInvite(
   if (input.visibility && !canSetInviteVisibility(actor)) throw new ForbiddenError();
 
   const email = cleanEmail(input.email);
-  const client = db();
 
-  const existing = await client.orm.public.User
-    .where((u) => and(u.email.ilike(email), u.memberships.some((m) => m.familyId.eq(familyId))))
-    .select("name")
-    .first();
+  const existing = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" }, memberships: { some: { familyId } } },
+    select: { name: true },
+  });
   if (existing) throw new ValidationError(`${existing.name} is already in this family.`);
 
   // Guardians always see every child, so a narrowed visibility is ignored for them.
@@ -145,27 +140,28 @@ export async function createInvite(
   const needsApproval = inviteNeedsApproval(actor);
 
   const [inviter, family] = await Promise.all([
-    client.orm.public.User.select("name").firstOrThrow({ id: userId }),
-    client.orm.public.Family.select("name").firstOrThrow({ id: familyId }),
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true } }),
+    prisma.family.findUniqueOrThrow({ where: { id: familyId }, select: { name: true } }),
   ]);
 
-  const invite = await client.transaction(async (tx) => {
-    await tx.orm.public.Invite
-      .where((i) =>
-        and(i.familyId.eq(familyId), i.email.eq(email), i.status.in([...OPEN_STATUSES])),
-      )
-      .updateAll({ status: "REVOKED" });
-    return tx.orm.public.Invite.create({
-      familyId,
-      email,
-      role: input.role,
-      childAccess: visibility?.childAccess ?? "ALL",
-      status: needsApproval ? "PENDING_APPROVAL" : "ACTIVE",
-      token: randomBytes(24).toString("base64url"),
-      invitedById: userId,
-      invitedByName: inviter.name,
-      expiresAt: needsApproval ? null : expiryFromNow(),
-      visibleChildren: (v) => v.create(childIds.map((childId) => ({ childId }))),
+  const invite = await prisma.$transaction(async (tx) => {
+    await tx.invite.updateMany({
+      where: { familyId, email, status: { in: ["PENDING_APPROVAL", "ACTIVE"] } },
+      data: { status: "REVOKED" },
+    });
+    return tx.invite.create({
+      data: {
+        familyId,
+        email,
+        role: input.role,
+        childAccess: visibility?.childAccess ?? "ALL",
+        status: needsApproval ? "PENDING_APPROVAL" : "ACTIVE",
+        token: randomBytes(24).toString("base64url"),
+        invitedById: userId,
+        invitedByName: inviter.name,
+        expiresAt: needsApproval ? null : expiryFromNow(),
+        visibleChildren: { create: childIds.map((childId) => ({ childId })) },
+      },
     });
   });
 
@@ -179,33 +175,27 @@ export async function createInvite(
 
 export async function listInvites(userId: string, familyId: string): Promise<InviteSummary[]> {
   const actor = await getActor(userId, familyId);
-  const windowStart = new Date(Date.now() - LIST_WINDOW_DAYS * DAY_MS);
-  const client = db().orm.public.Invite;
-  let invites;
+  let where: Prisma.InviteWhereInput;
   if (canReviewInvites(actor)) {
     // Open invites stay until someone acts on them; closed ones drop off after a while.
     // Accepted ones show up as members instead.
-    invites = await client
-      .where((i) =>
-        and(
-          i.familyId.eq(familyId),
-          or(
-            i.status.in([...OPEN_STATUSES]),
-            and(i.status.in(["DECLINED", "REVOKED"]), i.updatedAt.gte(windowStart)),
-          ),
-        ),
-      )
-      .orderBy((i) => i.createdAt.desc())
-      .all();
+    where = {
+      familyId,
+      OR: [
+        { status: { in: ["PENDING_APPROVAL", "ACTIVE"] } },
+        {
+          status: { in: ["DECLINED", "REVOKED"] },
+          updatedAt: { gte: new Date(Date.now() - LIST_WINDOW_DAYS * DAY_MS) },
+        },
+      ],
+    };
   } else if (actor.role === "INVITER") {
     // Inviters follow every invite they sent, including the accepted ones.
-    invites = await client
-      .where((i) => and(i.familyId.eq(familyId), i.invitedById.eq(userId)))
-      .orderBy((i) => i.createdAt.desc())
-      .all();
+    where = { familyId, invitedById: userId };
   } else {
     throw new ForbiddenError();
   }
+  const invites = await prisma.invite.findMany({ where, orderBy: { createdAt: "desc" } });
   const now = new Date();
   return invites.map((i) => summarize(i, now));
 }
@@ -214,9 +204,7 @@ export async function listInvites(userId: string, familyId: string): Promise<Inv
 async function loadForReview(userId: string, familyId: string, inviteId: string) {
   const actor = await getActor(userId, familyId);
   if (!canReviewInvites(actor)) throw new ForbiddenError();
-  const invite = await db()
-    .orm.public.Invite.where({ id: inviteId, familyId })
-    .first();
+  const invite = await prisma.invite.findFirst({ where: { id: inviteId, familyId } });
   if (!invite) throw new NotFoundError();
   return invite;
 }
@@ -231,25 +219,27 @@ export async function approveInvite(
   if (invite.role === "GUARDIAN") visibility = undefined;
   const childIds = visibility ? await checkVisibility(familyId, visibility) : null;
 
-  const approved = await db().transaction(async (tx) => {
-    const count = await tx.orm.public.Invite
-      .where((i) => and(i.id.eq(inviteId), i.familyId.eq(familyId), i.status.eq("PENDING_APPROVAL")))
-      .updateAndCount({
+  const approved = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.invite.updateMany({
+      where: { id: inviteId, familyId, status: "PENDING_APPROVAL" },
+      data: {
         status: "ACTIVE",
         expiresAt: expiryFromNow(),
         ...(visibility ? { childAccess: visibility.childAccess } : {}),
-      });
+      },
+    });
     if (count === 0) throw new ConflictError(CONFLICT_MESSAGE);
     if (childIds) {
-      await tx.orm.public.InviteChild.where({ inviteId }).deleteAll();
-      await tx.orm.public.InviteChild.createAll(childIds.map((childId) => ({ inviteId, childId })));
+      await tx.inviteChild.deleteMany({ where: { inviteId } });
+      await tx.inviteChild.createMany({ data: childIds.map((childId) => ({ inviteId, childId })) });
     }
-    return tx.orm.public.Invite.firstOrThrow({ id: inviteId });
+    return tx.invite.findUniqueOrThrow({ where: { id: inviteId } });
   });
 
-  const family = await db()
-    .orm.public.Family.select("name")
-    .firstOrThrow({ id: familyId });
+  const family = await prisma.family.findUniqueOrThrow({
+    where: { id: familyId },
+    select: { name: true },
+  });
   await sendInviteEmail({ ...approved, invitedByName: invite.invitedByName }, family.name);
   return summarize(approved);
 }
@@ -262,9 +252,10 @@ async function closeInvite(
   to: InviteStatus,
 ): Promise<void> {
   await loadForReview(userId, familyId, inviteId);
-  const count = await db()
-    .orm.public.Invite.where((i) => and(i.id.eq(inviteId), i.familyId.eq(familyId), i.status.in(from)))
-    .updateAndCount({ status: to });
+  const { count } = await prisma.invite.updateMany({
+    where: { id: inviteId, familyId, status: { in: from } },
+    data: { status: to },
+  });
   if (count === 0) throw new ConflictError(CONFLICT_MESSAGE);
 }
 
@@ -286,13 +277,14 @@ export interface PublicInvite {
 /** What the accept page may show to anyone holding the link. */
 export async function getInviteByToken(token: string): Promise<PublicInvite> {
   const invite = token
-    ? await db()
-        .orm.public.Invite.include("family", (f) => f.select("name"))
-        .first({ token })
+    ? await prisma.invite.findUnique({
+        where: { token },
+        include: { family: { select: { name: true } } },
+      })
     : null;
   if (!invite) throw new NotFoundError();
   return {
-    familyName: invite.family!.name,
+    familyName: invite.family.name,
     invitedByName: invite.invitedByName,
     maskedEmail: maskEmail(invite.email),
     state: inviteState(invite, new Date()),
@@ -323,19 +315,15 @@ export interface InviteViewerStatus {
 /** Read-only: what the accept page needs to know about the signed-in viewer before they tap Join. */
 export async function getInviteViewerStatus(userId: string, token: string): Promise<InviteViewerStatus> {
   const invite = token
-    ? await db()
-        .orm.public.Invite.select("familyId", "email")
-        .first({ token })
+    ? await prisma.invite.findUnique({ where: { token }, select: { familyId: true, email: true } })
     : null;
   if (!invite) throw new NotFoundError();
   const [membership, user] = await Promise.all([
-    db()
-      .orm.public.Membership.select("id")
-      .where({ familyId: invite.familyId, userId })
-      .first(),
-    db()
-      .orm.public.User.select("email", "emailVerified")
-      .first({ id: userId }),
+    prisma.membership.findUnique({
+      where: { familyId_userId: { familyId: invite.familyId, userId } },
+      select: { id: true },
+    }),
+    prisma.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } }),
   ]);
   return {
     familyId: invite.familyId,
@@ -361,10 +349,10 @@ export function inviteRefusal(state: InviteState, invitedByName: string, maskedE
 }
 
 export async function acceptInvite(userId: string, token: string): Promise<AcceptResult> {
-  return db().transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     const load = () =>
       token
-        ? tx.orm.public.Invite.include("visibleChildren").first({ token })
+        ? tx.invite.findUnique({ where: { token }, include: { visibleChildren: true } })
         : Promise.resolve(null);
     const invite = await load();
     if (!invite) throw new NotFoundError();
@@ -374,9 +362,10 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
       const state = inviteState(current, new Date());
       if (state === "used" && current.acceptedById === userId) {
         // Only while they are still in the family: someone removed since must not be let back in.
-        const stillMember = await tx.orm.public.Membership.select("id")
-          .where({ familyId: current.familyId, userId })
-          .first();
+        const stillMember = await tx.membership.findUnique({
+          where: { familyId_userId: { familyId: current.familyId, userId } },
+          select: { id: true },
+        });
         if (stillMember) return { ok: true, familyId: current.familyId };
       }
       return { ok: false, reason: "state", message: inviteRefusal(state, current.invitedByName, masked) };
@@ -384,34 +373,41 @@ export async function acceptInvite(userId: string, token: string): Promise<Accep
 
     if (inviteState(invite, new Date()) !== "open") return await answerByState(invite);
 
-    const user = await tx.orm.public.User.select("email", "emailVerified").first({ id: userId });
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { email: true, emailVerified: true },
+    });
     if (!verifiedEmailMatches(user, invite.email)) {
       return { ok: false, reason: "wrong_email", message: inviteRefusal("open", invite.invitedByName, masked) };
     }
 
     // Claim the invite first; if someone else got there, answer by its new state.
-    const claimed = await tx.orm.public.Invite
-      .where((i) => and(i.id.eq(invite.id), i.status.eq("ACTIVE"), i.expiresAt.gt(new Date())))
-      .updateAndCount({ status: "ACCEPTED", acceptedById: userId });
-    if (claimed === 0) {
+    const claimed = await tx.invite.updateMany({
+      where: { id: invite.id, status: "ACTIVE", expiresAt: { gt: new Date() } },
+      data: { status: "ACCEPTED", acceptedById: userId },
+    });
+    if (claimed.count === 0) {
       const current = await load();
       if (!current) throw new NotFoundError();
       return await answerByState(current);
     }
 
-    const existing = await tx.orm.public.Membership.select("id")
-      .where({ familyId: invite.familyId, userId })
-      .first();
+    const existing = await tx.membership.findUnique({
+      where: { familyId_userId: { familyId: invite.familyId, userId } },
+      select: { id: true },
+    });
     if (!existing) {
       const guardian = invite.role === "GUARDIAN";
-      await tx.orm.public.Membership.create({
-        familyId: invite.familyId,
-        userId,
-        role: invite.role,
-        childAccess: guardian ? "ALL" : invite.childAccess,
-        visibleChildren: guardian
-          ? undefined
-          : (v) => v.create(invite.visibleChildren.map((c) => ({ childId: c.childId }))),
+      await tx.membership.create({
+        data: {
+          familyId: invite.familyId,
+          userId,
+          role: invite.role,
+          childAccess: guardian ? "ALL" : invite.childAccess,
+          visibleChildren: guardian
+            ? undefined
+            : { create: invite.visibleChildren.map((c) => ({ childId: c.childId })) },
+        },
       });
     }
     return { ok: true, familyId: invite.familyId };

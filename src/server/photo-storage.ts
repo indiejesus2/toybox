@@ -4,13 +4,13 @@ import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { del, get, put } from "@vercel/blob";
-import { blobToken } from "@/server/settings";
+import { requiredInProduction } from "@/server/config";
 
 const PATHNAME = /^photos\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.webp$/;
 
-/** Blob when a token is set; local disk otherwise (a deployed app without a token refuses to boot). */
+/** Blob when a token is set; local disk only outside production (production without a token throws). */
 export function photoStorageMode(): "blob" | "local" {
-  return blobToken().trim() ? "blob" : "local";
+  return requiredInProduction("BLOB_READ_WRITE_TOKEN") ? "blob" : "local";
 }
 
 /**

@@ -1,14 +1,15 @@
 import "server-only";
 import { cleanProfile } from "@/domain/profile";
-import { db } from "@/server/db";
+import { prisma } from "@/server/db";
 import { NotFoundError } from "@/server/errors";
 
 export async function getProfile(userId: string): Promise<{ name: string; email: string; phone: string | null }> {
-  const user = await db()
-    .orm.public.User.select("name", "email", "phone")
-    .first({ id: userId });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true, phone: true },
+  });
   if (!user) throw new NotFoundError();
-  return { name: user.name, email: user.email, phone: user.phone };
+  return user;
 }
 
 /**
@@ -17,7 +18,5 @@ export async function getProfile(userId: string): Promise<{ name: string; email:
  */
 export async function updateProfile(userId: string, input: { name: unknown; phone: unknown }): Promise<void> {
   const { name, phone } = cleanProfile(input) as { name: string; phone: string | null };
-  await db()
-    .orm.public.User.where({ id: userId })
-    .update({ name, phone });
+  await prisma.user.update({ where: { id: userId }, data: { name, phone } });
 }
