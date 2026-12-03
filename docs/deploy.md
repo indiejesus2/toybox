@@ -20,10 +20,19 @@ that kind will not work.
 
 1. In Vercel, choose **Add New... > Project** and import the GitHub repository `indiejesus2/toybox`.
 2. Before deploying, open **Build and Output Settings** and set the **Build Command** to
-   `npm run vercel-build` (turn on the override). That command sets up the database tables and then
-   builds the app. (Vercel also uses a script called `vercel-build` automatically when it exists, but
-   setting it yourself removes any doubt.)
+   `npm run vercel-build` (turn on the override). That command (`scripts/vercel-build.mjs`) builds the
+   app, and for **Production** deployments only it first sets up or updates the database tables
+   (`prisma migrate deploy`). Preview deployments never touch the database tables. (Vercel also uses a
+   script called `vercel-build` automatically when it exists, but setting it yourself removes any
+   doubt.)
 3. Open **Environment Variables** and add these. The other three come in steps 3 and 4.
+
+   **Every variable in this guide is for the Production environment only.** When you add one, leave
+   **Production** ticked and untick **Preview** and **Development**. Vercel makes a Preview deployment
+   for every branch and pull request; if those had these settings, a half-finished change could read
+   and change your family's real data and photos and send real emails to your relatives. (A Preview
+   deployment without settings simply shows errors if you open it. That is fine: only Production is
+   for your family.)
 
    | Name                 | Value                                                              |
    | -------------------- | ------------------------------------------------------------------ |
@@ -39,15 +48,17 @@ that kind will not work.
 
    On Mac or Linux, `openssl rand -base64 32` does the same. Paste the output as the value.
 
-If the first deploy fails because settings are still missing, that is expected. Carry on and
-redeploy at step 5.
+The first deploy builds successfully, but the app itself shows errors until every setting is in
+place. That is expected. Carry on and redeploy at step 5.
 
 ## 3. Add photo storage (Vercel Blob)
 
 1. In your Vercel project, open the **Storage** tab and create a **Blob** store.
 2. Choose **Private** access.
-3. Connect it to this project. Vercel adds `BLOB_READ_WRITE_TOKEN` to your environment variables for
-   you. Check it is listed under Settings > Environment Variables.
+3. Connect it to this project. When Vercel asks which environments to connect, choose
+   **Production** only (untick Preview and Development), for the same reason as in step 2. Vercel
+   adds `BLOB_READ_WRITE_TOKEN` to your environment variables for you. Check it is listed under
+   Settings > Environment Variables, for Production only.
 
 ## 4. Set up email (Resend)
 
@@ -67,6 +78,10 @@ invites. Do this step before inviting anyone.
 2. Add `BETTER_AUTH_URL` with that address, for example `https://your-app.vercel.app`. No slash at
    the end.
 3. Open the **Deployments** tab, pick the latest one and choose **Redeploy**.
+
+Always open the app at its `BETTER_AUTH_URL` address: signing in from any other address (such as
+another `vercel.app` link for the same project) fails. If you add your own domain later, change
+`BETTER_AUTH_URL` to it and redeploy.
 
 All five of `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM` and
 `BLOB_READ_WRITE_TOKEN` must be set. If one is missing, the app refuses to start and the logs say

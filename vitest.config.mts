@@ -13,7 +13,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
     env: { ...env, DATABASE_URL: env.TEST_DATABASE_URL },
     globalSetup: "src/test/global-setup.ts",
     fileParallelism: false,
