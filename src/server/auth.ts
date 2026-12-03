@@ -6,6 +6,7 @@ import { nextCookies } from "better-auth/next-js";
 import { cleanProfile } from "@/domain/profile";
 import { ValidationError } from "@/domain/validation";
 import { prisma } from "@/server/db";
+import { appUrlBase, requiredInProduction } from "@/server/config";
 import { sendEmail } from "@/server/email";
 
 /** Runs the shared profile rules, reporting a rule failure to Better Auth as a bad request. */
@@ -19,6 +20,9 @@ function cleanProfileForAuth<T extends { name?: unknown; phone?: unknown }>(data
 }
 
 export const auth = betterAuth({
+  baseURL: appUrlBase(),
+  secret: requiredInProduction("BETTER_AUTH_SECRET"),
+  trustedOrigins: [appUrlBase()],
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,
