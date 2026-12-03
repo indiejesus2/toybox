@@ -13,6 +13,7 @@ import { cleanOptionalText, cleanText, cleanUrl, ValidationError } from "@/domai
 import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
+import { notifyGiftGiven } from "@/server/notifications";
 
 /** Full item fields. `updateItem` replaces all of them: omitted optional fields become null. */
 export interface ItemInput {
@@ -239,6 +240,7 @@ async function transition(
 
 export async function markGiven(userId: string, familyId: string, itemId: string): Promise<void> {
   await transition(userId, familyId, itemId, "PLANNED", "GIVEN_PENDING", canMarkGiven);
+  await notifyGiftGiven(itemId, userId);
 }
 
 export async function confirmGiven(userId: string, familyId: string, itemId: string): Promise<void> {

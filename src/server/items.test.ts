@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/server/errors";
 import {
@@ -13,6 +13,8 @@ import {
 } from "@/server/items";
 import { createTestFamily, createTestUser } from "@/test/factories";
 import { resetDb } from "@/test/setup-db";
+
+vi.mock("@/server/email", () => ({ sendEmail: vi.fn(async () => {}) }));
 
 beforeEach(resetDb);
 

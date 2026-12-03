@@ -13,6 +13,8 @@ import {
 import { createTestFamily, createTestUser } from "@/test/factories";
 import { resetDb } from "@/test/setup-db";
 
+vi.mock("@/server/email", () => ({ sendEmail: vi.fn(async () => {}) }));
+
 beforeEach(resetDb);
 afterEach(() => {
   vi.restoreAllMocks();
