@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,6 +15,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Toybox",
   description: "See what they have. Plan what to give.",
+  appleWebApp: { capable: true, title: "Toybox", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#78350f",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
