@@ -27,7 +27,8 @@ function jpegName(name: string): string {
 /**
  * A photo picker for a form: opens the camera or gallery on phones, shrinks the chosen photo in the
  * browser and puts the shrunk file back into the input, so the form submits that instead. Shows a
- * preview, and clears it when the form is reset (after a successful save).
+ * preview, and clears it when the form is reset. While the form saves, the button says "Saving photo…"
+ * only if a photo was chosen.
  */
 export function PhotoField({
   name = "photo",
@@ -119,7 +120,13 @@ export function PhotoField({
   }
 
   const chosen = preview !== null || unpreviewable !== null;
-  const label = preparing ? "Preparing photo…" : pending ? "Saving photo…" : hasPhoto || chosen ? "Change photo" : "Add photo";
+  const label = preparing
+    ? "Preparing photo…"
+    : pending && chosen
+      ? "Saving photo…"
+      : hasPhoto || chosen
+        ? "Change photo"
+        : "Add photo";
 
   return (
     <div className="flex flex-col gap-2">
@@ -148,7 +155,10 @@ export function PhotoField({
   );
 }
 
-/** A form that is just a photo picker: choosing a photo uploads it straight away. */
+/**
+ * A form that is just a photo picker: choosing a photo uploads it straight away. The picker is
+ * emptied after every attempt, so the same photo can be picked again to retry after an error.
+ */
 export function PhotoUploadForm({
   action,
   hasPhoto,
@@ -162,7 +172,9 @@ export function PhotoUploadForm({
   const [state, formAction, pending] = useActionState<ActionResult<unknown> | null, FormData>(
     async (prev, formData) => {
       const result = await action(prev, formData);
-      if (result.ok) formRef.current?.reset();
+      // Success or failure, empty the picker: after a failure, choosing the same photo again must
+      // fire a new change (and so a new attempt). The error stays, as it lives in `state`.
+      formRef.current?.reset();
       return result;
     },
     null,
