@@ -17,6 +17,7 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@vercel/blob": "^2.9.0",
     "better-auth": "^1.7.29",
     "next": "16.4.6",
     "pg": "^8.23.1",
@@ -24,7 +25,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "resend": "^6.41.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
