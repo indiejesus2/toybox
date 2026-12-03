@@ -188,6 +188,35 @@ describe("photos", () => {
     expect(await readdir(path.join(dir, "photos", s.familyId))).toEqual([]);
   });
 
+  it("removing a photo that someone else just replaced gets ConflictError, not a server error", async () => {
+    const s = await setup();
+    const { photoId } = await setChildPhoto(s.mom.id, s.familyId, s.maya, await image());
+    const real = prisma.$transaction.bind(prisma) as unknown as (fn: (tx: Tx) => Promise<unknown>) => Promise<unknown>;
+    // Right after the transaction reads the current photo, a rival request replaces it (inside the same tx, so it is deterministic).
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce(((fn: (tx: Tx) => Promise<unknown>) =>
+      real((tx) => {
+        const child = new Proxy(tx.child, {
+          get: (target, prop) =>
+            prop === "findUnique"
+              ? async (args: Parameters<Tx["child"]["findUnique"]>[0]) => {
+                  const result = await target.findUnique(args);
+                  const rival = await tx.photo.create({
+                    data: { id: "rival", familyId: s.familyId, childId: s.maya, pathname: `photos/${s.familyId}/rival.webp`, width: 1, height: 1 },
+                  });
+                  await target.update({ where: { id: s.maya }, data: { photoId: rival.id } });
+                  await tx.photo.delete({ where: { id: photoId } });
+                  return result;
+                }
+              : Reflect.get(target, prop),
+        });
+        return fn(new Proxy(tx, { get: (t, prop) => (prop === "child" ? child : Reflect.get(t, prop)) }));
+      })) as never);
+    await expect(removeChildPhoto(s.mom.id, s.familyId, s.maya)).rejects.toThrow(ConflictError);
+    // Nothing was deleted: the rolled-back state still has the original photo and its file.
+    expect((await prisma.child.findUniqueOrThrow({ where: { id: s.maya } })).photoId).toBe(photoId);
+    expect(existsSync(fileFor(s.familyId, photoId))).toBe(true);
+  });
+
   it("a failing database step removes the newly stored file", async () => {
     const s = await setup();
     vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("db down"));

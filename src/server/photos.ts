@@ -73,7 +73,9 @@ async function clearPhoto(owner: Owner): Promise<void> {
         ? await tx.child.findUnique({ where: { id: owner.id }, select: withPhoto })
         : await tx.item.findUnique({ where: { id: owner.id }, select: withPhoto });
     if (!current?.photo) return null;
-    await tx.photo.delete({ where: { id: current.photo.id } }); // the owner's photoId becomes null via the FK
+    // The owner's photoId becomes null via the FK. Conditional, so a concurrent change is a conflict, not a 500.
+    const { count } = await tx.photo.deleteMany({ where: { id: current.photo.id } });
+    if (count === 0) throw new ConflictError("This photo was just changed by someone else. Try again.");
     return current.photo.pathname;
   });
   if (oldPathname) await deleteStoredFile(oldPathname);
