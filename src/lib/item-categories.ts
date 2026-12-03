@@ -1,4 +1,4 @@
-import type { ItemCategory } from "@/generated/prisma/client";
+import type { ItemCategory } from "@/domain/permissions";
 
 /** Display labels, in the order the category picker shows them. */
 export const CATEGORY_LABELS: Record<ItemCategory, string> = {

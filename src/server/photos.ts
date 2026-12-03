@@ -1,7 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { canEditItem, canManageChildren, canViewChild } from "@/domain/permissions";
-import { prisma } from "@/server/db";
+import { db } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
 import { processPhoto } from "@/server/photo-processing";
@@ -18,15 +19,17 @@ async function deleteStoredFile(pathname: string): Promise<void> {
 
 /** Deletes a photo's row and its stored file (the file delete failing is logged, not thrown). */
 export async function discardPhoto(photoId: string): Promise<void> {
-  const photo = await prisma.photo.findUnique({ where: { id: photoId }, select: { pathname: true } });
+  const photo = await db()
+    .orm.public.Photo.select("pathname")
+    .first({ id: photoId });
   if (!photo) return;
-  await prisma.photo.deleteMany({ where: { id: photoId } });
+  await db()
+    .orm.public.Photo.where({ id: photoId })
+    .deleteAll();
   await deleteStoredFile(photo.pathname);
 }
 
 type Owner = { kind: "child" | "item"; id: string };
-
-const withPhoto = { photo: { select: { id: true, pathname: true } } } as const;
 
 /**
  * Stores the new file first, swaps the DB rows in one transaction, then deletes the old file.
@@ -39,23 +42,37 @@ async function replacePhoto(owner: Owner, familyId: string, childId: string, fil
   await storePhoto(pathname, processed.data);
   let oldPathname: string | null;
   try {
-    oldPathname = await prisma.$transaction(async (tx) => {
+    oldPathname = await db().transaction(async (tx) => {
       const current =
         owner.kind === "child"
-          ? await tx.child.findUnique({ where: { id: owner.id }, select: withPhoto })
-          : await tx.item.findUnique({ where: { id: owner.id }, select: withPhoto });
+          ? await tx.orm.public.Child.include("photo", (p) => p.select("id", "pathname")).first({ id: owner.id })
+          : await tx.orm.public.Item.include("photo", (p) => p.select("id", "pathname")).first({ id: owner.id });
       if (!current) throw new NotFoundError();
-      await tx.photo.create({
-        data: { id: photoId, familyId, childId, pathname, width: processed.width, height: processed.height },
+      await tx.orm.public.Photo.create({
+        id: photoId,
+        familyId,
+        childId,
+        pathname,
+        width: processed.width,
+        height: processed.height,
       });
       // Conditional on the photo we read, so a concurrent set cannot leave an orphaned row and file.
-      const where = { id: owner.id, photoId: current.photo?.id ?? null };
-      const { count } =
-        owner.kind === "child"
-          ? await tx.child.updateMany({ where, data: { photoId } })
-          : await tx.item.updateMany({ where, data: { photoId } });
+      let count: number;
+      if (owner.kind === "child") {
+        count = await tx.orm.public.Child
+          .where((c) =>
+            and(c.id.eq(owner.id), current.photo ? c.photoId.eq(current.photo.id) : c.photoId.isNull()),
+          )
+          .updateAndCount({ photoId });
+      } else {
+        count = await tx.orm.public.Item
+          .where((i) =>
+            and(i.id.eq(owner.id), current.photo ? i.photoId.eq(current.photo.id) : i.photoId.isNull()),
+          )
+          .updateAndCount({ photoId });
+      }
       if (count === 0) throw new ConflictError("This photo was just changed by someone else. Try again.");
-      if (current.photo) await tx.photo.delete({ where: { id: current.photo.id } });
+      if (current.photo) await tx.orm.public.Photo.where({ id: current.photo.id }).delete();
       return current.photo?.pathname ?? null;
     });
   } catch (err) {
@@ -67,14 +84,14 @@ async function replacePhoto(owner: Owner, familyId: string, childId: string, fil
 }
 
 async function clearPhoto(owner: Owner): Promise<void> {
-  const oldPathname = await prisma.$transaction(async (tx) => {
+  const oldPathname = await db().transaction(async (tx) => {
     const current =
       owner.kind === "child"
-        ? await tx.child.findUnique({ where: { id: owner.id }, select: withPhoto })
-        : await tx.item.findUnique({ where: { id: owner.id }, select: withPhoto });
+        ? await tx.orm.public.Child.include("photo", (p) => p.select("id", "pathname")).first({ id: owner.id })
+        : await tx.orm.public.Item.include("photo", (p) => p.select("id", "pathname")).first({ id: owner.id });
     if (!current?.photo) return null;
     // The owner's photoId becomes null via the FK. Conditional, so a concurrent change is a conflict, not a 500.
-    const { count } = await tx.photo.deleteMany({ where: { id: current.photo.id } });
+    const count = await tx.orm.public.Photo.where({ id: current.photo.id }).deleteAndCount();
     if (count === 0) throw new ConflictError("This photo was just changed by someone else. Try again.");
     return current.photo.pathname;
   });
@@ -83,18 +100,19 @@ async function clearPhoto(owner: Owner): Promise<void> {
 
 async function authorizeChild(userId: string, familyId: string, childId: string): Promise<void> {
   const actor = await getActor(userId, familyId);
-  const child = await prisma.child.findUnique({ where: { id: childId }, select: { id: true, familyId: true } });
+  const child = await db()
+    .orm.public.Child.select("id", "familyId")
+    .first({ id: childId });
   if (!child || child.familyId !== familyId || !canViewChild(actor, child.id)) throw new NotFoundError();
   if (!canManageChildren(actor)) throw new ForbiddenError();
 }
 
 async function authorizeItem(userId: string, familyId: string, itemId: string): Promise<{ childId: string }> {
   const actor = await getActor(userId, familyId);
-  const item = await prisma.item.findUnique({
-    where: { id: itemId },
-    include: { child: { select: { familyId: true } } },
-  });
-  if (!item || item.child.familyId !== familyId || !canViewChild(actor, item.childId)) throw new NotFoundError();
+  const item = await db()
+    .orm.public.Item.include("child", (c) => c.select("familyId"))
+    .first({ id: itemId });
+  if (!item || item.child?.familyId !== familyId || !canViewChild(actor, item.childId)) throw new NotFoundError();
   if (!canEditItem(actor, item)) throw new ForbiddenError();
   return { childId: item.childId };
 }
@@ -126,10 +144,9 @@ export async function removeItemPhoto(userId: string, familyId: string, itemId: 
  * NotFoundError otherwise: the same answer for "no such photo" and "not yours".
  */
 export async function authorizePhoto(userId: string, photoId: string): Promise<{ pathname: string }> {
-  const photo = await prisma.photo.findUnique({
-    where: { id: photoId },
-    select: { familyId: true, childId: true, pathname: true },
-  });
+  const photo = await db()
+    .orm.public.Photo.select("familyId", "childId", "pathname")
+    .first({ id: photoId });
   if (!photo) throw new NotFoundError();
   const actor = await getActor(userId, photo.familyId);
   if (!canViewChild(actor, photo.childId)) throw new NotFoundError();

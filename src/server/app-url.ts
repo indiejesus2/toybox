@@ -1,1 +1,1 @@
-export { appUrl } from "@/server/config";
+export { appUrl } from "@/server/settings";
