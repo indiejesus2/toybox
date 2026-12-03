@@ -3,7 +3,7 @@ import { ValidationError } from "@/domain/validation";
 /** Photo rules shared by the browser (pre-shrink, size check) and the server (processing). */
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 export const MAX_PHOTO_SIDE = 1600;
-export const PHOTO_MESSAGE = "Photos must be JPEG, PNG, WebP or HEIC, up to 10 MB.";
+export const PHOTO_MESSAGE = "Photos must be JPEG, PNG or WebP, up to 10 MB.";
 
 /** The size that fits inside a `maxSide` square, keeping the shape and never enlarging. */
 export function fitWithin(width: number, height: number, maxSide: number): { width: number; height: number } {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_PHOTO_BYTES } from "@/domain/photos";
 import { processPhoto } from "@/server/photo-processing";
 
-const MESSAGE = "Photos must be JPEG, PNG, WebP or HEIC, up to 10 MB.";
+const MESSAGE = "Photos must be JPEG, PNG or WebP, up to 10 MB.";
 
 const solid = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: { r: 200, g: 120, b: 40 } } });
