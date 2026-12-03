@@ -11,23 +11,26 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "db:dev": "prisma dev",
-    "db:migrate": "prisma migrate dev",
-    "db:seed": "prisma db seed",
-    "postinstall": "prisma generate"
+    "db:migrate": "prisma db migrate",
+    "db:seed": "tsx --conditions=react-server prisma/seed.ts"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.10.1",
-    "@prisma/client": "^7.10.1",
+    "@prisma/composer": "0.40.0",
+    "@prisma/composer-prisma-cloud": "0.40.0",
+    "@prisma/orm-postgres": "8.0.0-rc.25",
     "@vercel/blob": "^2.9.0",
+    "arktype": "^2.2.3",
     "better-auth": "^1.7.29",
+    "effect": "4.1.4",
+    "kysely": "^0.29.9",
     "next": "16.4.6",
     "pg": "^8.23.1",
-    "prisma": "^7.10.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "resend": "^6.41.0",
     "server-only": "^0.0.1",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "temporal-polyfill": "^1.0.9"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
@@ -37,15 +40,20 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "prisma": "8.0.0-rc.35",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
   },
+  "overrides": {
+    "effect": "4.1.4",
+    "@effect/platform-bun": "4.1.4",
+    "@effect/platform-node": "4.1.4",
+    "@effect/platform-node-shared": "4.1.4"
+  },
   "allowScripts": {
-    "@prisma/engines@7.10.1": true,
-    "esbuild@0.28.2": true,
-    "prisma@7.10.1": true
+    "esbuild@0.28.2": true
   }
 }

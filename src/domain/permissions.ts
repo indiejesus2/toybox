@@ -1,6 +1,9 @@
 export type Role = "GUARDIAN" | "INVITER" | "MEMBER";
 export type ChildAccess = "ALL" | "SELECTED";
 export type ItemStatus = "HAS" | "PLANNED" | "GIVEN_PENDING";
+/** The Item.category enum's members (the contract stores them as text). */
+export type ItemCategory = "TOY" | "BOOK" | "GAME" | "OTHER";
+export const ITEM_CATEGORIES = ["TOY", "BOOK", "GAME", "OTHER"] as const;
 
 export interface Actor {
   userId: string;

@@ -10,7 +10,10 @@ export interface SessionUser {
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
+  // Read the headers first: during `next build` their dynamic-usage signal is what marks the
+  // route dynamic, and it must fire before any runtime-only resource (auth → service input) is touched.
+  const h = await headers();
+  const session = await auth().api.getSession({ headers: h });
   if (!session) return null;
   const { id, name, email } = session.user;
   return { id, name, email };
