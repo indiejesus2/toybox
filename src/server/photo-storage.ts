@@ -13,8 +13,12 @@ export function photoStorageMode(): "blob" | "local" {
   return requiredInProduction("BLOB_READ_WRITE_TOKEN") ? "blob" : "local";
 }
 
+/**
+ * Local disk is for development only. `turbopackIgnore` stops the build from treating this runtime
+ * path as a file the server needs, which would otherwise trace the whole project into the deployment.
+ */
 function localPath(pathname: string): string {
-  return path.join(process.env.PHOTO_DIR?.trim() || ".data/photos", pathname);
+  return path.join(/* turbopackIgnore: true */ process.env.PHOTO_DIR?.trim() || ".data/photos", pathname);
 }
 
 function checked(pathname: string): string {
