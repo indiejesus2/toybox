@@ -124,6 +124,7 @@ model Family {
   children    Child[]
   memberships Membership[]
   invites     Invite[]
+  photos      Photo[]
 }
 
 model Child {
@@ -136,6 +137,9 @@ model Child {
   items     Item[]
   visibleTo MembershipChild[]
   invitedTo InviteChild[]
+  photoId   String?           @unique
+  photo     Photo?            @relation("ChildPhoto", fields: [photoId], references: [id], onDelete: SetNull)
+  photos    Photo[]           @relation("PhotoChild")
 
   @@index([familyId])
 }
@@ -178,6 +182,8 @@ model Item {
   fromUser   User?         @relation(fields: [fromUserId], references: [id], onDelete: SetNull)
   fromName   String?
   givenAt    DateTime?
+  photoId    String?       @unique
+  photo      Photo?        @relation("ItemPhoto", fields: [photoId], references: [id], onDelete: SetNull)
   createdAt  DateTime      @default(now())
   updatedAt  DateTime      @updatedAt
 
@@ -215,4 +221,22 @@ model InviteChild {
   child    Child  @relation(fields: [childId], references: [id], onDelete: Cascade)
 
   @@id([inviteId, childId])
+}
+
+/// A processed WebP stored privately (see src/server/photo-storage.ts). Only ever served through
+/// GET /api/photos/[photoId], which checks that the viewer can see `childId`.
+model Photo {
+  id        String   @id @default(cuid())
+  familyId  String
+  family    Family   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  childId   String
+  child     Child    @relation("PhotoChild", fields: [childId], references: [id], onDelete: Cascade)
+  pathname  String   @unique
+  width     Int
+  height    Int
+  createdAt DateTime @default(now())
+  childOf   Child?   @relation("ChildPhoto")
+  itemOf    Item?    @relation("ItemPhoto")
+
+  @@index([childId])
 }

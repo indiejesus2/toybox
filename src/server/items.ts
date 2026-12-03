@@ -14,6 +14,7 @@ import { prisma } from "@/server/db";
 import { ConflictError, ForbiddenError, NotFoundError } from "@/server/errors";
 import { getActor } from "@/server/families";
 import { notifyGiftGiven } from "@/server/notifications";
+import { discardPhoto } from "@/server/photos";
 
 /** Full item fields. `updateItem` replaces all of them: omitted optional fields become null. */
 export interface ItemInput {
@@ -35,6 +36,7 @@ export interface ItemView {
   /** The planner has left the family: the name stays, the account link is gone. */
   fromFormer: boolean;
   givenAt: Date | null;
+  photoId: string | null;
   isMine: boolean;
   canEdit: boolean;
   canMarkGiven: boolean;
@@ -76,6 +78,7 @@ interface ItemRow {
   fromUserId: string | null;
   fromName: string | null;
   givenAt: Date | null;
+  photoId: string | null;
 }
 
 function toView(actor: Actor, row: ItemRow): ItemView {
@@ -90,6 +93,7 @@ function toView(actor: Actor, row: ItemRow): ItemView {
     fromName: row.fromName,
     fromFormer: row.fromName !== null && row.fromUserId === null,
     givenAt: row.givenAt,
+    photoId: row.photoId,
     isMine: row.fromUserId === actor.userId,
     canEdit: canEditItem(actor, row),
     canMarkGiven: canMarkGiven(actor, row),
@@ -204,6 +208,7 @@ export async function deleteItem(userId: string, familyId: string, itemId: strin
   if (!canEditItem(actor, item)) throw new ForbiddenError();
   const { count } = await prisma.item.deleteMany({ where: { id: itemId, status: item.status } });
   if (count === 0) await throwStale(itemId);
+  if (item.photoId) await discardPhoto(item.photoId);
 }
 
 /** A conditional write matched nothing: the item is gone (NotFound) or changed underneath us (Conflict). */

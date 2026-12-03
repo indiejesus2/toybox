@@ -63,6 +63,7 @@ export interface ChildSummary {
   id: string;
   name: string;
   birthday: Date | null;
+  photoId: string | null;
   hasCount: number;
   plannedCount: number;
 }
@@ -93,6 +94,7 @@ export async function getFamilyView(
         id: c.id,
         name: c.name,
         birthday: c.birthday,
+        photoId: c.photoId,
         hasCount: c.items.filter((i) => i.status === "HAS").length,
         plannedCount: c.items.filter((i) => i.status !== "HAS").length,
       })),
